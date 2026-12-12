@@ -3,6 +3,7 @@ import json
 import logging
 import asyncio
 import difflib
+import re
 import time
 from collections import deque
 from twitchio.ext import commands
@@ -594,13 +595,28 @@ class SimpleSongManager:
         # Replace underscores with spaces
         clean_name = clean_name.replace('_', ' ')
         
+        # Filenames like "007_Title.mp3" carry the catalog number: match on it first
+        number_match = re.match(r'^(\d+) (.*)$', clean_name)
+        if number_match:
+            file_number = int(number_match.group(1))
+            for song in self.playlist_cache:
+                if song.get('number') == file_number:
+                    return {
+                        'title': song['title'],
+                        'artist': song['artist'],
+                        'number': song.get('number', '?'),
+                        'duration': song.get('duration'),
+                        'youtube_url': song.get('youtube_url')
+                    }
+
         # Try to match with playlist cache to get proper artist/title
         for song in self.playlist_cache:
             song_title = song.get('title', '').lower()
             song_artist = song.get('artist', '').lower()
             
-            # Check if the cleaned filename contains the song title
-            if song_title and song_title in clean_name.lower():
+            # Whole-name equality (ignoring a number prefix); substring matching misfires on short titles
+            stripped = re.sub(r'^\d+ ', '', clean_name).strip().lower()
+            if song_title and song_title == stripped:
                 return {
                     'title': song['title'],
                     'artist': song['artist'],
@@ -611,7 +627,7 @@ class SimpleSongManager:
             
             # Also check if it matches "Artist - Title" pattern
             combined = f"{song_artist} - {song_title}".lower()
-            if combined in clean_name.lower() or clean_name.lower() in combined:
+            if combined == clean_name.lower() or combined == stripped:
                 return {
                     'title': song['title'], 
                     'artist': song['artist'],
@@ -1762,24 +1778,49 @@ class SimpleSongManager:
             
         return None
 
-    async def download_and_normalize_audio(self, youtube_url: str, song_title: str, chat_channel=None, allow_fallback_cached: bool = True) -> Optional[str]:
+    def _cache_stems(self, song_title: str, song_info: Optional[dict] = None):
+        """Return (primary_stem, legacy_stem) cache names (no extension) for a song.
+
+        Catalog songs are keyed by number so same-titled songs by different artists never share
+        a file. The legacy title-only name is only honoured when that title is unique in the catalog.
+        """
+        def _safe(t):
+            return "".join(c for c in t if c.isalnum() or c in (' ', '-', '_')).rstrip().replace(' ', '_')
+
+        title_stem = _safe(song_title)
+        number = (song_info or {}).get('number')
+        if not isinstance(number, int):
+            return title_stem, None
+        same_title = sum(1 for s in self.playlist_cache if _safe(s.get('title', '')).lower() == title_stem.lower())
+        return f"{number:03d}_{title_stem}", (title_stem if same_title <= 1 else None)
+
+    def _find_cached_audio(self, stems, exts) -> Optional[str]:
+        for stem in stems:
+            if not stem:
+                continue
+            for ext in exts:
+                path = os.path.join(MUSIC_CACHE_DIR, f"{stem}.{ext}")
+                if os.path.exists(path):
+                    return path
+        return None
+
+    async def download_and_normalize_audio(self, youtube_url: str, song_title: str, chat_channel=None, allow_fallback_cached: bool = True, song_info: Optional[dict] = None) -> Optional[str]:
         """Download YouTube audio (no FFmpeg required) with global 403 rate limiting"""
         if not YT_DLP_AVAILABLE:
             self.logger.error(f"yt-dlp not available for download: {song_title}")
             return None
+
+        safe_title, legacy_stem = self._cache_stems(song_title, song_info)
 
         # Check if we're in 403 cooldown
         in_cooldown, remaining = self.is_in_403_cooldown()
         if in_cooldown:
             self.logger.warning(f"Skipping download due to 403 cooldown ({remaining}s remaining): {song_title}")
             # Try to return a cached file instead
-            safe_title = "".join(c for c in song_title if c.isalnum() or c in (' ', '-', '_')).rstrip()
-            safe_title = safe_title.replace(' ', '_')
-            for ext in ['m4a', 'webm', 'mp4', 'mp3', 'opus', 'ogg']:
-                audio_file = os.path.join(MUSIC_CACHE_DIR, f"{safe_title}.{ext}")
-                if os.path.exists(audio_file):
-                    self.logger.info(f"Using cached audio during cooldown: {audio_file}")
-                    return audio_file
+            audio_file = self._find_cached_audio([safe_title, legacy_stem], ['m4a', 'webm', 'mp4', 'mp3', 'opus', 'ogg'])
+            if audio_file:
+                self.logger.info(f"Using cached audio during cooldown: {audio_file}")
+                return audio_file
             return None
 
         # Don't do preflight check - just try to download and fall back to cache if it fails
@@ -1793,16 +1834,10 @@ class SimpleSongManager:
             self.last_fallback_audio_file = None
             self.last_fallback_song_info = None
 
-            # Create safe filename
-            safe_title = "".join(c for c in song_title if c.isalnum() or c in (' ', '-', '_')).rstrip()
-            safe_title = safe_title.replace(' ', '_')
-            
-            # Try multiple audio extensions
-            for ext in ['m4a', 'webm', 'mp4', 'mp3']:
-                audio_file = os.path.join(MUSIC_CACHE_DIR, f"{safe_title}.{ext}")
-                if os.path.exists(audio_file):
-                    self.logger.info(f"Using cached audio: {audio_file}")
-                    return audio_file
+            audio_file = self._find_cached_audio([safe_title, legacy_stem], ['m4a', 'webm', 'mp4', 'mp3'])
+            if audio_file:
+                self.logger.info(f"Using cached audio: {audio_file}")
+                return audio_file
             
             # Download best audio format available (MP3 preferred)
             output_template = os.path.join(MUSIC_CACHE_DIR, f"{safe_title}.%(ext)s")
@@ -1815,11 +1850,10 @@ class SimpleSongManager:
             )
             
             # Check if file already exists first
-            for ext in ['mp3', 'm4a', 'webm', 'mp4', 'opus', 'ogg']:
-                test_file = os.path.join(MUSIC_CACHE_DIR, f"{safe_title}.{ext}")
-                if os.path.exists(test_file):
-                    self.logger.info(f"Using existing cached audio: {test_file}")
-                    return test_file
+            test_file = self._find_cached_audio([safe_title, legacy_stem], ['mp3', 'm4a', 'webm', 'mp4', 'opus', 'ogg'])
+            if test_file:
+                self.logger.info(f"Using existing cached audio: {test_file}")
+                return test_file
             
             # Attempt actual download with timeout protection
             self.logger.info(f"Attempting download for {song_title} from {youtube_url}")
@@ -2002,8 +2036,11 @@ class SimpleSongManager:
             
             # Check all files in cache directory for our title
             if os.path.exists(MUSIC_CACHE_DIR):
+                import re as _re
+                exact_re = _re.compile(rf"^(?:{_re.escape(safe_title)}{'|' + _re.escape(legacy_stem) if legacy_stem else ''})\.[A-Za-z0-9]+$", _re.IGNORECASE)
                 for filename in os.listdir(MUSIC_CACHE_DIR):
-                    if safe_title.lower() in filename.lower():
+                    # Exact stem match only; substring matching let short titles (e.g. "7") match unrelated files
+                    if exact_re.match(filename):
                         full_path = os.path.join(MUSIC_CACHE_DIR, filename)
                         self.logger.info(f"Found cached file: {full_path}")
                         return full_path
@@ -2087,12 +2124,15 @@ class SimpleSongManager:
                 if is_hot_queue:
                     audio_file = await self.download_hot_queue_audio(youtube_url, song_info['title'], chat_channel)
                 else:
-                    allow_fallback_cached = username != "AutoPlaylist"
+                    # Never substitute a random cached song for a requested one; failed
+                    # requests are retried/re-queued by process_queue instead.
+                    allow_fallback_cached = False
                     audio_file = await self.download_and_normalize_audio(
                         youtube_url,
                         song_info['title'],
                         chat_channel,
                         allow_fallback_cached=allow_fallback_cached,
+                        song_info=song_info,
                     )
             
             if not audio_file:
@@ -2112,7 +2152,8 @@ class SimpleSongManager:
             effective_song_info = song_info
             if (self.last_fallback_audio_file and self.last_fallback_song_info and
                 os.path.normcase(self.last_fallback_audio_file) == os.path.normcase(audio_file)):
-                effective_song_info = {**song_info, **self.last_fallback_song_info}
+                # Replace (not merge) so the requested song's number/URL aren't attached to a different song
+                effective_song_info = dict(self.last_fallback_song_info)
                 self.logger.warning(
                     f"Using fallback cached song info: {effective_song_info.get('title', 'Unknown')} by {effective_song_info.get('artist', 'Unknown')}"
                 )
@@ -2506,12 +2547,12 @@ class SimpleSongManager:
             for song in self.playlist_cache:
                 if song.get('title') and song.get('artist'):
                     # Create expected filename patterns
-                    safe_title = "".join(c for c in song['title'] if c.isalnum() or c in (' ', '-', '_')).rstrip()
-                    safe_title = safe_title.replace(' ', '_')
+                    stem, legacy = self._cache_stems(song['title'], song)
+                    names = {f"{s}.".lower() for s in (stem, legacy) if s}
                     
                     # Check if we have a cached file for this song
                     for cached_file in cached_files:
-                        if safe_title.lower() in cached_file.lower():
+                        if any(cached_file.lower().startswith(n) and '.' not in cached_file[len(n):] for n in names):
                             matched_songs.append({
                                 'file': cached_file,
                                 'info': {
@@ -2634,8 +2675,8 @@ class SimpleSongManager:
                 if chat_channel:
                     played_info = self.current_song_info[0] if self.current_song_info else song_info
                     song_number = played_info.get('number', 'Unknown')
-                    command = f"!srx {song_number}"
-                    await chat_channel.send(f"🎵 Now playing: {played_info['title']} by {played_info['artist']} — Play it: {command}")
+                    command = f"!srx {song_number}" if isinstance(song_number, int) else None
+                    await chat_channel.send(f"🎵 Now playing: {played_info['title']} by {played_info['artist']}" + (f" — Play it: {command}" if command else ""))
                 return (self.current_song_info[0], username) if self.current_song_info else (song_info, username)
             else:
                 # If it's any song with a YouTube URL that failed, start background download and re-queue
@@ -2670,8 +2711,8 @@ class SimpleSongManager:
                     if chat_channel:
                         played_info = self.current_song_info[0] if self.current_song_info else random_song
                         song_number = played_info.get('number', 'Unknown')
-                        command = f"!srx {song_number}"
-                        await chat_channel.send(f"🎵 Now playing: {played_info['title']} by {played_info['artist']} — Play it: {command}")
+                        command = f"!srx {song_number}" if isinstance(song_number, int) else None
+                        await chat_channel.send(f"🎵 Now playing: {played_info['title']} by {played_info['artist']}" + (f" — Play it: {command}" if command else ""))
                     return (self.current_song_info[0], "AutoPlaylist") if self.current_song_info else (random_song, "AutoPlaylist")
         
         return None
@@ -2699,7 +2740,7 @@ class SimpleSongManager:
                     await asyncio.sleep(retry_delay)
                 
                 # Try to download
-                audio_file = await self.download_and_normalize_audio(youtube_url, song_title, None, allow_fallback_cached=False)
+                audio_file = await self.download_and_normalize_audio(youtube_url, song_title, None, allow_fallback_cached=False, song_info=song_info)
                 
                 if audio_file and os.path.exists(audio_file):
                     # Successfully downloaded, re-add to queue
@@ -2758,7 +2799,7 @@ class SongRequestCog(commands.Cog):
             msg = f"🎬 Quarter Song Playing: {song_info.get('title', 'Custom Song')} (requested by {username})\nYouTube: {song_info.get('youtube_url', '')}"
         else:
             song_number = song_info.get('number', 'Unknown')
-            command = f"!srx {song_number}"
+            command = f"!srx {song_number}" if isinstance(song_number, int) else None
             msg = f"🎵 Now Playing: {song_info.get('title', 'Unknown')} by {song_info.get('artist', 'Unknown Artist')} (requested by {username}) — Play it: {command}"
             if song_info.get('youtube_url'):
                 msg += f"\nYouTube: {song_info.get('youtube_url', '')}"
