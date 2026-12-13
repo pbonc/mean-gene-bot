@@ -4,6 +4,9 @@ import logging
 import asyncio
 import difflib
 import re
+import threading
+
+_PLAYLIST_SAVE_LOCK = threading.Lock()
 import time
 from collections import deque
 from twitchio.ext import commands
@@ -2169,6 +2172,14 @@ class SimpleSongManager:
             # Unified music playback using AudioManager
             if not self.audio_manager.play_music(audio_file):
                 self.logger.error(f"Failed to play song '{effective_song_info.get('title', 'Unknown')}' by {effective_song_info.get('artist', 'Unknown')} - audio file: {audio_file}")
+                # An unplayable cached file would otherwise be "found" again on every retry and loop forever;
+                # quarantine it so the retry path re-downloads a fresh copy.
+                if not local_file and os.path.dirname(os.path.abspath(audio_file)) == os.path.abspath(MUSIC_CACHE_DIR):
+                    try:
+                        os.replace(audio_file, audio_file + ".bad")
+                        self.logger.warning(f"Quarantined unplayable cache file: {audio_file}")
+                    except OSError as qe:
+                        self.logger.error(f"Could not quarantine {audio_file}: {qe}")
                 if chat_channel:
                     await chat_channel.send(f"❌ Failed to play: {effective_song_info.get('title', 'Unknown')} - skipping to next song")
                 if MUSIC_STATE_AVAILABLE and music_state_manager:
@@ -2474,8 +2485,12 @@ class SimpleSongManager:
     def _save_playlist_sync(self):
         """Synchronous playlist saving for executor"""
         import json
-        with open(PLAYLIST_CACHE_FILE, 'w', encoding='utf-8') as f:
-            json.dump(self.playlist_cache, f, indent=2, ensure_ascii=False)
+        # Write to a temp file and swap it in so readers (e.g. the sheets sync) never see a half-written file
+        with _PLAYLIST_SAVE_LOCK:
+            tmp_path = f"{PLAYLIST_CACHE_FILE}.tmp"
+            with open(tmp_path, 'w', encoding='utf-8') as f:
+                json.dump(self.playlist_cache, f, indent=2, ensure_ascii=False)
+            os.replace(tmp_path, PLAYLIST_CACHE_FILE)
     
     def _extract_video_info_sync(self, youtube_url):
         """Synchronous video info extraction for executor"""
