@@ -6,7 +6,8 @@ import difflib
 import re
 import threading
 
-_PLAYLIST_SAVE_LOCK = threading.Lock()import time
+_PLAYLIST_SAVE_LOCK = threading.Lock()
+import time
 from collections import deque
 from twitchio.ext import commands
 from typing import Dict, List, Optional
