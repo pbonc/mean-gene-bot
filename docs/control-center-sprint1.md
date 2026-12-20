@@ -4,9 +4,9 @@
 
 Inspected the working-tree implementation before editing. `bot.main.main()` owns
 startup, optional Discord, overlay/ticker/watchdog tasks, and shutdown. `create_bot()`
-constructs Twitch and audio; Twitch owns `hermes_bridge`, `lore_store`, and
-`lore_capture`. The Control Center injects those existing references and never
-constructs runtime clients. Existing Discord operator construction remains unchanged.
+constructs Twitch and audio. The Control Center injects those existing references and
+never constructs runtime clients. (The Hermes/Lore features and the Discord operator
+were later removed; the dashboard now shows Twitch and Discord only.)
 
 The overlay has a separate application, module-owned runner and background tasks.
 Its root-owned serving task uses `OVERLAY_HOST`, `OVERLAY_PORT` (8080 default), and
@@ -14,9 +14,7 @@ two fallback ports. No overlay route, asset, authentication, or behavior is chan
 
 Twitch's existing ticker/watchdog code reads `connected_channels`. This is evidence
 of joined channels, not proof of provider health. Discord's `on_ready` event is
-historical, not a durable current-health signal. Hermes creates request-scoped HTTP
-sessions/runs; there is no persistent connection to reconnect. Lore opens SQLite
-connections per operation and exposes no health API. No safe isolated manual
+historical, not a durable current-health signal. No safe isolated manual
 Twitch/Discord reconnect operation was found. Existing watchdog and whole-root
 retry behavior must not be invoked by operator controls.
 
@@ -79,17 +77,17 @@ No external assets, framework, browser storage, or provider probes are used.
 - `meangene`: `unknown` (no verified aggregate health signal).
 - `channels`: validated names observed in Twitch's joined-channel list; empty means
   the UI displays unknown. Configured channel names are not presented as connected.
-- `services`: typed Twitch, Discord, Hermes, Lore cards with name, state, detail,
+- `services`: typed Twitch and Discord cards with name, state, detail,
   and optional typed reconnect capability/reason.
 
 Twitch state is `channels_joined` only with observed names; otherwise unknown.
-Absent service references are unavailable. Existing Discord, Hermes and Lore
-references yield unknown, never healthy merely because they exist. No exceptions,
-configuration dictionaries, credentials, provider outputs, lore records, or internal
+Absent service references are unavailable. Existing Discord references
+yield unknown, never healthy merely because they exist. No exceptions,
+configuration dictionaries, credentials, provider outputs, or internal
 service objects are serialized.
 
 `POST /control/login` accepts a password; `POST /control/logout` invalidates the
-session. `POST /control/api/reconnect/{twitch|discord|hermes}` always returns 409
+session. `POST /control/api/reconnect/{twitch|discord}` always returns 409
 with `supported: false` after authentication/origin/CSRF checks. No service lifecycle
 methods are routed from these endpoints.
 
@@ -97,12 +95,11 @@ methods are routed from these endpoints.
 | --- | --- | --- | --- |
 | Twitch | Disabled with reason | Unsupported | No established safe isolated operation |
 | Discord | Disabled with reason | Unsupported | Existing root startup/resilience is not manual reconnect |
-| Hermes | Disabled with reason | Unsupported | Request/response service, no persistent connection |
 
-Commands, Wheel, Raffle, Lore, Hermes, Audio/Media, Logs, and Settings each have a
+Commands, Wheel, Raffle, Audio/Media, Logs, and Settings each have a
 navigation destination and explicit Sprint 1 read-only placeholder message. None
 has mutation controls. Wheel redesign and Last Man Standing versus First To N are
-deferred. Dashboard Lore/Hermes cards do not make their corresponding pages live.
+deferred.
 
 ## Lifecycle and verification
 
@@ -132,11 +129,6 @@ python -m unittest tests.test_control_center tests.test_cleanup_lifecycle tests.
 $env:PYTHONUTF8='1'
 python -m unittest tests.test_control_center tests.test_cleanup_lifecycle tests.test_audio_dependencies tests.test_twitch_watchdog tests.test_wom_overlay tests.test_raffle_state_ownership -q
 # UTF-8 rerun: 63 passed; final run after added lifecycle tests: 65 passed.
-New-Item -ItemType Directory -Force .control-test-temp | Out-Null
-$env:TMP=(Join-Path (Get-Location) '.control-test-temp')
-$env:TEMP=$env:TMP
-python -m unittest tests.test_hermes_bridge tests.test_discord_operator tests.test_lore_capture tests.test_lore_store tests.test_lore_ingress -q
-# 104 passed; temporary SQLite files stayed inside the workspace.
 python -m compileall -q bot/main.py bot/control_center.py tests/test_control_center.py
 node --check bot/control_static/dashboard.js
 node --check bot/control_static/login.js

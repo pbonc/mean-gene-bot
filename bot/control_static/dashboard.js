@@ -1,6 +1,6 @@
-﻿let csrf = '';
+let csrf = '';
 const cards = document.querySelector('#cards');
-const names = {'dashboard':'Dashboard','commands':'Commands','wheel':'Wheel','raffle':'Raffle','lore':'Lore','hermes':'Hermes','audio-media':'Audio/Media','logs':'Logs','settings':'Settings'};
+const names = {'dashboard':'Dashboard','commands':'Commands','wheel':'Wheel','raffle':'Raffle','audio-media':'Audio/Media','logs':'Logs','settings':'Settings'};
 function page() {
   const key = location.hash.slice(1) || 'dashboard';
   document.querySelector('#title').textContent = names[key] || 'Dashboard';

@@ -53,21 +53,20 @@ from bot import twitch_auth
 from bot import live_stats
 from bot.telemetry import log_event, tail_events, telemetry_file_path
 from bot.twitch_watchdog import TwitchWatchdogState, WatchdogAction
-from bot.hermes_bridge import HermesChatBridge, HermesRunClient, HermesSettings
 from bot.control_center import ControlCenterServer, ControlCenterSettings, OwnedStatus
-from bot.lore_store import LoreStore
-from bot.lore_capture import LoreCaptureService, LoreCaptureSettings
-from bot.lore_observability import startup_diagnostics
-from bot.discord_operator import (
-    DiscordOperatorService,
-    DiscordOperatorSettings,
-    run_discord_resilient,
-)
-from bot.hermes_debug import (
-    HermesDebugSettings,
-    HermesFlightRecorder,
-    defensive_secrets_from_env,
-)
+
+
+async def run_discord_resilient(start, label: str = "Discord bot") -> bool:
+    """Run optional Discord transport without propagating failures into Twitch."""
+    try:
+        await start()
+        return True
+    except asyncio.CancelledError:
+        raise
+    except Exception as error:
+        logging.error("[DISCORD] %s failed; Twitch will continue: %s", label, error)
+        return False
+
 
 # Auto-install dependencies on startup
 try:
@@ -498,21 +497,6 @@ class Bot(commands.Bot):
         )
         self.discord_client = None
         self._last_twitch_activity = time.monotonic()
-        self.lore_store = LoreStore(os.getenv("LORE_DB_PATH", "data/lore.db"))
-        hermes_settings = HermesSettings.from_env()
-        debug_settings = HermesDebugSettings.from_env()
-        self.hermes_debug = HermesFlightRecorder(
-            debug_settings,
-            secrets=defensive_secrets_from_env(),
-        )
-        self.hermes_bridge = HermesChatBridge(
-            settings=hermes_settings,
-            lore_store=self.lore_store,
-            debug_recorder=self.hermes_debug,
-        )
-        self.lore_capture = LoreCaptureService(
-            self.lore_store, self.hermes_bridge.client, LoreCaptureSettings.from_env()
-        )
 
     def _touch_twitch_activity(self):
         self._last_twitch_activity = time.monotonic()
@@ -571,31 +555,8 @@ class Bot(commands.Bot):
                 )
         except Exception as exc:
             logging.error(f"[TELEMETRY] Failed to log event_message: {exc}")
-        # Capture only after the existing disabled-command/telemetry eligibility path.
-        try:
-            self.lore_capture.capture(message)
-        except Exception:
-            logging.exception("[LORE] Capture ingress failed; chat processing unaffected")
-        # Explicitly addressed AI prompts are admitted and processed in a
-        # background task; normal TwitchIO command/listener dispatch continues.
-        try:
-            self.hermes_bridge.submit(message)
-        except Exception:
-            logging.exception("[HERMES] Submission ingress failed; chat processing unaffected")
         # Default: pass to base event so listeners/cogs fire
         await super().event_message(message)
-
-    @commands.command(name="gene")
-    async def gene_command(self, ctx):
-        """Thin command adapter into the same Hermes admission/generation path."""
-        content = str(getattr(getattr(ctx, "message", None), "content", "") or "")
-        prompt = content.partition(" ")[2].strip()
-        self.hermes_bridge.submit_prompt(ctx.message, prompt)
-
-    async def close(self):
-        await self.lore_capture.close()
-        await self.hermes_bridge.close()
-        await super().close()
 
     async def event_command(self, ctx):
         self._touch_twitch_activity()
@@ -731,59 +692,14 @@ class Bot(commands.Bot):
 
 if DISCORD_AVAILABLE:
     class DiscordBot(discord_commands.Bot):
-        def __init__(self, operator_service=None, debug_channel_id=None):
+        def __init__(self):
             intents = discord.Intents.default()
             intents.message_content = True
             super().__init__(command_prefix='!', intents=intents)
-            self.operator_service = operator_service
-            self.debug_channel_id = debug_channel_id
-            
+
         async def on_ready(self):
             print(f'[DISCORD] Bot logged in as {self.user}')
 
-        async def on_message(self, message):
-            if message.author == self.user or getattr(message.author, "bot", False):
-                return
-            if self.operator_service is not None:
-                try:
-                    response = await self.operator_service.handle_message(
-                        guild_id=getattr(getattr(message, "guild", None), "id", None),
-                        channel_id=int(message.channel.id),
-                        user_id=int(message.author.id),
-                        content=message.content,
-                    )
-                    if response:
-                        await message.channel.send(response)
-                except Exception:
-                    logging.exception("[DISCORD OPERATOR] Message handling failed")
-                    await message.channel.send("Gene hit a snag, but nothing was changed.")
-            await self.process_commands(message)
-
-        async def on_raw_reaction_add(self, payload):
-            if self.operator_service is None:
-                return
-            try:
-                await self.operator_service.handle_reaction(
-                    guild_id=getattr(payload, "guild_id", None),
-                    channel_id=int(payload.channel_id),
-                    user_id=int(payload.user_id),
-                    message_id=int(payload.message_id),
-                    emoji=str(payload.emoji),
-                )
-            except Exception:
-                logging.exception("[DISCORD OPERATOR] Reaction handling failed safely")
-
-        async def send_operator_message(self, content):
-            if self.operator_service is None or not self.operator_service.settings.channel_id:
-                raise RuntimeError("No authorized Discord operator channel configured")
-            channel_id = self.operator_service.settings.channel_id
-            channel = self.get_channel(channel_id)
-            if channel is None:
-                channel = await self.fetch_channel(channel_id)
-            if not hasattr(channel, "send"):
-                raise RuntimeError(f"Operator channel {channel_id} is not message-capable")
-            return await channel.send(content)
-            
         async def send_to_channel(self, message):
             if DISCORD_CHANNEL_ID:
                 channel = self.get_channel(DISCORD_CHANNEL_ID)
@@ -793,28 +709,6 @@ if DISCORD_AVAILABLE:
                     print(f'[DISCORD ERROR] Channel {DISCORD_CHANNEL_ID} not found')
             else:
                 print('[DISCORD ERROR] No channel ID configured')
-
-        async def send_debug_messages(self, messages):
-            if not self.debug_channel_id:
-                raise RuntimeError("No Discord debug channel configured")
-            channel = self.get_channel(self.debug_channel_id)
-            if channel is None:
-                try:
-                    channel = await self.fetch_channel(self.debug_channel_id)
-                except Exception as error:
-                    raise RuntimeError(
-                        f"Debug channel {self.debug_channel_id} could not be resolved"
-                    ) from error
-            if not hasattr(channel, "send"):
-                raise RuntimeError(
-                    f"Debug channel {self.debug_channel_id} is not message-capable"
-                )
-            for message in messages:
-                await channel.send(message)
-            print(
-                f"[HERMES DEBUG] Delivered Discord telemetry "
-                f"channel={self.debug_channel_id} messages={len(messages)}"
-            )
 else:
     # Dummy DiscordBot class when Discord is not available
     class DiscordBot:
@@ -998,33 +892,10 @@ async def main():
 
         # Initialize Discord bot if token is provided
         discord_bot = None
-        operator_settings = DiscordOperatorSettings.from_env()
-        operator_service = None
-        if operator_settings.enabled:
-            hermes_settings = HermesSettings.from_env()
-            if operator_settings.complete and hermes_settings.enabled and hermes_settings.api_key:
-                operator_service = DiscordOperatorService(
-                    operator_settings,
-                    bot.lore_store,
-                    HermesRunClient(hermes_settings),
-                )
-                print('[DISCORD OPERATOR] Private operator surface enabled')
-            else:
-                print('[DISCORD OPERATOR] Incomplete configuration; operator surface disabled (fail closed)')
         if DISCORD_AVAILABLE and DISCORD_TOKEN:
             try:
-                discord_bot = DiscordBot(
-                    operator_service=operator_service,
-                    debug_channel_id=operator_settings.channel_id,
-                )
+                discord_bot = DiscordBot()
                 bot.discord_client = discord_bot
-                bot.hermes_debug.set_discord_sender(discord_bot.send_debug_messages)
-                if operator_service is not None:
-                    bot.lore_capture.set_moderation_poster(
-                        lambda record: operator_service.post_pending_candidate(
-                            discord_bot.send_operator_message, record
-                        )
-                    )
                 print('[DISCORD] Discord integration enabled')
             except Exception as discord_error:
                 print(f'[DISCORD] Error setting up Discord: {discord_error}')
@@ -1036,12 +907,6 @@ async def main():
             else:
                 print('[DISCORD] Discord token not found, Discord integration disabled')
 
-        startup_diagnostics(
-            bot.lore_capture.settings,
-            hermes_available=bool(bot.hermes_bridge.settings.enabled and bot.hermes_bridge.settings.api_key),
-            moderation_attached=bool(bot.lore_capture._moderation_poster),
-        )
-
         # One separate listener, using only already-owned service references.
         settings = ControlCenterSettings.from_env()
         try:
@@ -1050,8 +915,7 @@ async def main():
         except ValueError:
             logging.warning("[CONTROL CENTER] Disabled: invalid or missing local configuration")
         else:
-            control_center = ControlCenterServer(settings, OwnedStatus(
-                bot, discord_bot, bot.hermes_bridge, bot.lore_store))
+            control_center = ControlCenterServer(settings, OwnedStatus(bot, discord_bot))
             await control_center.start()
 
         # Start ticker cycle tasks
