@@ -16,6 +16,7 @@ import aiohttp
 from twitchio.ext import commands
 
 from bot import twitch_auth
+from bot.commands.followage import _format_followed_since
 
 
 LOGGER = logging.getLogger("me")
@@ -133,11 +134,10 @@ class ProfileStore:
 
 
 def _month_year(raw):
-    try:
-        parsed = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
-    except ValueError:
+    formatted = _format_followed_since(str(raw))
+    if not formatted:
         return None
-    return parsed.strftime("%b %Y")
+    return f"{formatted[0]} ({formatted[1]} ago)"
 
 
 def read_quarters(login, path=None):
