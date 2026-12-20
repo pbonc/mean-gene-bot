@@ -165,25 +165,62 @@ def _football_scoring_summary(previous, current):
         changed_points = away_delta
 
     plays = current.get("scoring_plays") or []
+    play = _football_scoring_play(previous, current)
+    if play:
+        return play.get("text") or "Scoring play recorded"
+    if changed_team_name and changed_points:
+        label = _FOOTBALL_POINT_LABELS.get(changed_points)
+        if label:
+            return f"{changed_team_name} {label}"
+        return f"{changed_team_name} scored {changed_points} points"
+    return "Score change recorded"
+
+
+_FOOTBALL_POINT_LABELS = {
+    1: "extra point",
+    2: "two-point conversion or safety",
+    3: "field goal",
+    6: "touchdown (extra point pending)",
+    7: "touchdown plus extra point",
+    8: "touchdown plus two-point conversion",
+}
+
+
+def _football_scoring_play(previous, current):
+    """Return the ESPN scoring play matching the latest score change, if the feed has it yet."""
+    home_delta = int(current.get("home_score", 0)) - int(previous.get("home_score", 0))
+    away_delta = int(current.get("away_score", 0)) - int(previous.get("away_score", 0))
+    if home_delta > 0 and away_delta <= 0:
+        team_id, points = str(current.get("home_team_id") or ""), home_delta
+    elif away_delta > 0 and home_delta <= 0:
+        team_id, points = str(current.get("away_team_id") or ""), away_delta
+    else:
+        team_id, points = "", 0
+    plays = current.get("scoring_plays") or []
     exact_score = [
         play for play in plays
         if int(play.get("home_score", -1)) == int(current.get("home_score", 0))
         and int(play.get("away_score", -1)) == int(current.get("away_score", 0))
-        and (not changed_team_id or str(play.get("team_id") or "") == changed_team_id)
+        and (not team_id or str(play.get("team_id") or "") == team_id)
     ]
     if exact_score:
-        return exact_score[-1].get("text") or "Scoring play recorded"
-    team_and_points = [
+        return exact_score[-1]
+    # Without an exact scoreboard match, only accept a play whose points fully explain the change.
+    matching = [
         play for play in plays
-        if changed_team_id
-        and str(play.get("team_id") or "") == changed_team_id
-        and int(play.get("points") or 0) == changed_points
+        if team_id and str(play.get("team_id") or "") == team_id
+        and int(play.get("points") or 0) == points
     ]
-    if team_and_points:
-        return team_and_points[-1].get("text") or "Scoring play recorded"
-    if changed_team_name and changed_points:
-        return f"{changed_team_name} scored {changed_points} point{'s' if changed_points != 1 else ''}"
-    return "Score change recorded"
+    return matching[-1] if matching else None
+
+
+def football_score_play_pending(previous, current):
+    """True when the score changed but ESPN's scoring-play feed hasn't caught up."""
+    if previous is None:
+        return False
+    changed = (previous.get("home_score") != current.get("home_score")
+               or previous.get("away_score") != current.get("away_score"))
+    return changed and _football_scoring_play(previous, current) is None
 
 
 def _ordinal(number):

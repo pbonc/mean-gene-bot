@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 from datetime import datetime, timedelta, timezone
 
-from bot.gamewatch import football_updates, format_update, is_watchable, mlb_updates, should_announce, should_announce_nba_tts
+from bot.gamewatch import football_score_play_pending, football_updates, format_update, is_watchable, mlb_updates, should_announce, should_announce_nba_tts
 from bot.sports_api import SportsAPIManager, _mlb_team_has_baserunner
 
 
@@ -188,9 +188,10 @@ class GameWatchPolicyTests(unittest.TestCase):
             "last_play_text": "S. Ehlinger pass incomplete short middle", "scoring_plays": [],
         }
         self.assertEqual(
-            ["GameWatch NFL: Broncos 19, Vikings 6. Broncos scored 3 points."],
+            ["GameWatch NFL: Broncos 19, Vikings 6. Broncos field goal."],
             football_updates(previous, current),
         )
+        self.assertTrue(football_score_play_pending(previous, current))
 
     def test_football_extra_point_uses_exact_scoring_kick(self):
         previous = {**game("NFL", home=19, away=6), "home_team_id": "7", "away_team_id": "16"}

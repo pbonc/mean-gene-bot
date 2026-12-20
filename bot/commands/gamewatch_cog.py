@@ -8,7 +8,7 @@ from twitchio.ext import commands
 
 from bot.commands.tts_cog import _speak_text_with_voice
 from bot.gamewatch import (
-    football_updates, format_listing, format_update, is_watchable, mlb_updates,
+    football_score_play_pending, football_updates, format_listing, format_update, is_watchable, mlb_updates,
     should_announce, should_announce_nba_tts,
 )
 from bot.sports_api import SportsAPIManager
@@ -159,6 +159,12 @@ class GameWatchCog(commands.Cog):
                             LOGGER.warning("NFL scoring-play enrichment failed; using score-only update", exc_info=True)
                             current = {**current, "scoring_plays": []}
                     elapsed = time.monotonic() - watch["last_at"]
+                    if (current["sport"] == "NFL" and football_score_play_pending(watch["last"], current)
+                            and not current.get("completed") and watch.get("nfl_waits", 0) < 2):
+                        # ESPN's play feed usually trails the scoreboard; wait a poll or two for real text.
+                        watch["nfl_waits"] = watch.get("nfl_waits", 0) + 1
+                        continue
+                    watch["nfl_waits"] = 0
                     if current["sport"] == "MLB":
                         messages = mlb_updates(watch["last"], current)
                     elif current["sport"] == "NFL":
