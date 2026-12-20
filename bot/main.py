@@ -700,6 +700,12 @@ if DISCORD_AVAILABLE:
         async def on_ready(self):
             print(f'[DISCORD] Bot logged in as {self.user}')
 
+        async def on_command_error(self, ctx, error):
+            # Twitch-style "!word" chat in Discord is not an error.
+            if isinstance(error, discord_commands.CommandNotFound):
+                return
+            await super().on_command_error(ctx, error)
+
         async def send_to_channel(self, message):
             if DISCORD_CHANNEL_ID:
                 channel = self.get_channel(DISCORD_CHANNEL_ID)
