@@ -85,4 +85,4 @@ data/wot_inventory_snapshot.json
 data/wot_operation_results.json
 data/wot_sold_vehicles.json
 data/custom_text_commands.json
-data/viewer_profiles.json
+data/follow_dates.json
