@@ -385,13 +385,19 @@ class Bot(commands.Bot):
                 # Add label stats (top b/g/d, top 3 g, etc.)
                 from bot.labels_stats import read_label
                 try:
+                    from bot.supporter_ledger import ledger, merge_top_label
+                    top3_g = merge_top_label(read_label('Top 3 G'), ledger.top("gifted"))
+                    top3_b = merge_top_label(read_label('Top 3 B'), ledger.top("bits"))
+                except Exception:
+                    top3_g, top3_b = read_label('Top 3 G'), read_label('Top 3 B')
+                try:
                     core_messages.extend([
                         f"Top B: {read_label('Top B')}",
                         f"Top G: {read_label('Top G')}",
                         f"Top D: {read_label('Top D')}",
-                        f"Top 3 G: {read_label('Top 3 G')}",
+                        f"Top 3 G: {top3_g or 'N/A'}",
                         f"Top 3 D: {read_label('Top 3 D')}",
-                        f"Top 3 B: {read_label('Top 3 B')}"
+                        f"Top 3 B: {top3_b or 'N/A'}"
                     ])
                 except Exception:
                     pass

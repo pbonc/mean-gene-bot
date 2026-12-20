@@ -15,7 +15,7 @@ from pathlib import Path
 
 import aiohttp
 
-from bot import twitch_auth
+from bot import supporter_ledger, twitch_auth
 
 LOGGER = logging.getLogger("live_stats")
 
@@ -31,6 +31,8 @@ REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=12, connect=5)
 SUBSCRIPTIONS = (
     ("channel.subscribe", "1", False),
     ("channel.subscription.message", "1", False),
+    ("channel.subscription.gift", "1", False),
+    ("channel.cheer", "1", False),
     ("channel.follow", "2", True),
 )
 
@@ -78,9 +80,19 @@ def get(key, max_age=MAX_AGE_SECONDS):
     return entry.get("value")
 
 
-def apply_event(sub_type, event):
+def apply_event(sub_type, event, message_id=None):
     """Update state from an EventSub notification. Returns True if totals should refresh."""
     name = str(event.get("user_name") or event.get("user_login") or "").strip()
+    if sub_type == "channel.cheer":
+        supporter_ledger.ledger.record_cheer(event, message_id)
+        return False
+    if sub_type == "channel.subscription.gift":
+        supporter_ledger.ledger.record_gift(event, message_id)
+        return True
+    if sub_type == "channel.subscription.message":
+        supporter_ledger.ledger.record_sub(event, message_id)
+    if sub_type == "channel.subscribe":
+        supporter_ledger.ledger.record_sub(event, message_id)
     if sub_type in ("channel.subscribe", "channel.subscription.message"):
         if name:
             set_value("latest_sub", name)
@@ -160,6 +172,23 @@ class LiveStats:
         except (aiohttp.ClientError, asyncio.TimeoutError):
             LOGGER.debug("Live stats totals refresh failed", exc_info=True)
 
+    async def refresh_bits(self):
+        """Seed the ledger from Twitch's all-time bits leaderboard (needs bits:read)."""
+        try:
+            async with aiohttp.ClientSession(timeout=REQUEST_TIMEOUT) as session:
+                if not await self._resolve_ids(session):
+                    return
+                headers = twitch_auth.auth_headers(self.role)
+                async with session.get(
+                    f"{HELIX}/bits/leaderboard", params={"count": 100, "period": "all"}, headers=headers
+                ) as response:
+                    if response.status == 200:
+                        supporter_ledger.ledger.seed_bits((await response.json()).get("data") or [])
+                    else:
+                        LOGGER.debug("Bits leaderboard unavailable: HTTP %s", response.status)
+        except (aiohttp.ClientError, asyncio.TimeoutError):
+            LOGGER.debug("Bits leaderboard refresh failed", exc_info=True)
+
     def _schedule_totals(self):
         if self._totals_task and not self._totals_task.done():
             return
@@ -199,7 +228,7 @@ class LiveStats:
                 await self.refresh_totals()
         elif kind == "notification":
             sub_type = (payload.get("subscription") or {}).get("type")
-            if apply_event(sub_type, payload.get("event") or {}):
+            if apply_event(sub_type, payload.get("event") or {}, meta.get("message_id")):
                 self._schedule_totals()
         elif kind == "session_reconnect":
             return (payload.get("session") or {}).get("reconnect_url")
@@ -244,6 +273,10 @@ class LiveStats:
 
 async def periodic_refresh_loop(live):
     """Safety net in case an event is missed."""
+    cycles = 0
     while True:
         await live.refresh_totals()
+        if cycles % 12 == 0:
+            await live.refresh_bits()
+        cycles += 1
         await asyncio.sleep(SAFETY_REFRESH_SECONDS)
