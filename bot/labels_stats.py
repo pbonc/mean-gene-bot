@@ -80,6 +80,10 @@ def read_label(label):
         return value if value else "N/A"
 
 def read_follower_count():
+    from bot import live_stats
+    live = live_stats.get("follower_count")
+    if live:
+        return live
     path = os.path.join(LABELS_DIR, "total_follower_count.txt")
     if not os.path.isfile(path):
         return "N/A"
