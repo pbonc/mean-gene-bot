@@ -44,6 +44,16 @@ class FakeSession:
 
 
 class TwitchAuthTests(unittest.IsolatedAsyncioTestCase):
+    async def test_live_stats_prefers_broadcaster_token_and_role_keys(self):
+        env = {"TWITCH_OAUTH_TOKEN": "bot", "TWITCH_BROADCASTER_OAUTH_TOKEN": "oauth:caster"}
+        with patch.dict(os.environ, env):
+            self.assertEqual(twitch_auth.live_stats_role(), twitch_auth.BROADCASTER)
+            self.assertEqual(twitch_auth.current_token(twitch_auth.BROADCASTER), "caster")
+            self.assertEqual(twitch_auth.auth_headers(twitch_auth.BOT)["Authorization"], "Bearer bot")
+        with patch.dict(os.environ, {"TWITCH_OAUTH_TOKEN": "bot"}), \
+                patch.dict(os.environ, {"TWITCH_BROADCASTER_OAUTH_TOKEN": ""}):
+            self.assertEqual(twitch_auth.live_stats_role(), twitch_auth.BOT)
+
     async def test_refresh_skipped_when_token_already_replaced(self):
         with patch.dict(os.environ, {"TWITCH_OAUTH_TOKEN": "new"}):
             self.assertTrue(await twitch_auth.refresh_access_token(stale_token="old"))
