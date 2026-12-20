@@ -989,10 +989,11 @@ class SimpleSongManager:
         # Check for full URLs
         if 'youtube.com' in text or 'youtu.be' in text:
             return True
-        # Check for raw video ID (YouTube video IDs are 11 chars, letters/numbers/_/-)
+        # Raw video ID: 11 chars, but plain 11-letter words ("compliments") are search terms.
         import re
         if re.fullmatch(r'[A-Za-z0-9_-]{11}', text):
-            return True
+            looks_like_word = text.isalpha() and (text.islower() or text[1:].islower())
+            return not looks_like_word
         return False
 
     def is_song_in_queue(self, song_to_check: Dict) -> Optional[Dict]:

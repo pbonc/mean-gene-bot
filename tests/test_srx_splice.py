@@ -209,6 +209,15 @@ class SpliceTests(unittest.TestCase):
         self.assertEqual(len(fillers), len(set(fillers)))
 
 
+class RawVideoIdTests(unittest.TestCase):
+    def test_eleven_letter_words_are_search_terms_not_video_ids(self):
+        manager = music.SimpleSongManager.__new__(music.SimpleSongManager)
+        for word in ("coincidance", "compliments", "Coincidance"):
+            self.assertFalse(manager.is_youtube_url(word))
+        for video_id in ("dQw4w9WgXcQ", "MtN1YnoL46Q", "abcdefghi_k", "aBcDeFgHiJk"):
+            self.assertTrue(manager.is_youtube_url(video_id))
+
+
 class SpliceIntegrationTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
