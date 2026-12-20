@@ -60,7 +60,7 @@ async def fetch_weather(location):
     url = f"https://api.weatherapi.com/v1/current.json?key={WEATHERAPI_KEY}&q={location}&aqi=no"
     import logging
     try:
-        async with aiohttp.ClientSession() as session:
+        async with aiohttp.ClientSession(timeout=WEATHER_TIMEOUT) as session:
             async with session.get(url) as resp:
                 if resp.status != 200:
                     body = await resp.text()
@@ -120,16 +120,27 @@ def load_weather_messages():
         return [line.strip() for line in f if line.strip()]
 
 import asyncio
+import time
+
+WEATHER_CACHE_SECONDS = 600
+WEATHER_TIMEOUT = aiohttp.ClientTimeout(total=8)
+_weather_cache = {}
+
 async def get_random_weather_messages(n=5):
     locations = load_weather_messages()
     if not locations:
         return ["Weather: N/A"]
     chosen = random.sample(locations, min(n, len(locations)))
-    results = []
-    for loc in chosen:
-        msg = await fetch_weather(loc)
-        results.append(msg)
-    return results
+    return list(await asyncio.gather(*(_cached_weather(loc) for loc in chosen)))
+
+async def _cached_weather(location):
+    cached = _weather_cache.get(location)
+    if cached and time.monotonic() - cached[0] < WEATHER_CACHE_SECONDS:
+        return cached[1]
+    msg = await fetch_weather(location)
+    if "[weather error]" not in msg:
+        _weather_cache[location] = (time.monotonic(), msg)
+    return msg
 
 async def get_any_weather_message():
     locations = load_weather_messages()
