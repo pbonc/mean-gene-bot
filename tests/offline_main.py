@@ -13,7 +13,7 @@ def load_main_offline():
     with ExitStack() as stack:
         stack.enter_context(patch.dict("os.environ", {}, clear=True))
         modules = {
-            "dotenv": SimpleNamespace(load_dotenv=Mock(return_value=False)),
+            "dotenv": SimpleNamespace(load_dotenv=Mock(return_value=False), find_dotenv=Mock(return_value=""), set_key=Mock()),
             "bot.audio_manager": SimpleNamespace(AudioManager=Mock(side_effect=forbidden)),
             "pygame": Mock(),
             "playsound3": SimpleNamespace(playsound=Mock(side_effect=forbidden)),
