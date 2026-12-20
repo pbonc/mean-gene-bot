@@ -50,6 +50,7 @@ from bot.overlay_server import start_overlay_server, broadcast_overlay_message
 from bot.weather_utils import fetch_weather, save_weather_message, get_random_weather_messages, get_any_weather_message
 from bot.oauth_refresh import auto_refresh_if_needed
 from bot import twitch_auth
+from bot import live_stats
 from bot.telemetry import log_event, tail_events, telemetry_file_path
 from bot.twitch_watchdog import TwitchWatchdogState, WatchdogAction
 from bot.hermes_bridge import HermesChatBridge, HermesRunClient, HermesSettings
@@ -258,6 +259,9 @@ class Bot(commands.Bot):
                             sub_points = f.read().strip() or "N/A"
                 except Exception:
                     pass
+                latest_sub = live_stats.get("latest_sub") or latest_sub
+                latest_follower = live_stats.get("latest_follower") or latest_follower
+                sub_points = live_stats.get("sub_points") or sub_points
                 # Build core info (ordered, no duplicates)
                 core_messages = [
                     f"Title: {info.get('title', 'N/A') if info else 'N/A'}",
@@ -348,6 +352,9 @@ class Bot(commands.Bot):
                             sub_points = f.read().strip() or "N/A"
                 except Exception:
                     pass
+                latest_sub = live_stats.get("latest_sub") or latest_sub
+                latest_follower = live_stats.get("latest_follower") or latest_follower
+                sub_points = live_stats.get("sub_points") or sub_points
                 # Get extra messages (first three are always: encouragement, jackpot, odds, then follower count)
                 extra_messages = await get_ticker_messages()
                 # Guarantee the first three are always present and never deduplicated out
@@ -1200,6 +1207,14 @@ async def main():
 
         twitch_auth.add_token_listener(_apply_refreshed_token)
         token_maintenance_task = asyncio.create_task(twitch_auth.token_maintenance_loop())
+
+        live_stats_tasks = []
+        if os.getenv("LIVE_STATS_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off"):
+            live = live_stats.LiveStats()
+            live_stats_tasks = [
+                asyncio.create_task(live.run()),
+                asyncio.create_task(live_stats.periodic_refresh_loop(live)),
+            ]
         print(f"[BOT] Running {len(tasks)} bot tasks + overlay + ticker...")
         async def create_main_gather(task_group):
             gather_task = asyncio.gather(
@@ -1210,6 +1225,7 @@ async def main():
                 youtube_promo_task,
                 connection_watchdog_task,
                 token_maintenance_task,
+                *live_stats_tasks,
             )
             main_task_ref["task"] = gather_task
             return gather_task
