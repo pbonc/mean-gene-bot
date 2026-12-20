@@ -43,7 +43,7 @@ def load_main_offline():
                        "asyncio.BaseEventLoop.create_task", "subprocess.Popen",
                        "socket.socket.connect", "socket.socket.bind",
                        "twitchio.ext.commands.Bot.__init__", "discord.Client.__init__",
-                       "aiohttp.ClientSession", "bot.hermes_bridge.HermesRunClient"):
+                       "aiohttp.ClientSession"):
             guards.append(stack.enter_context(patch(target, side_effect=forbidden)))
         def profile(frame, event, arg):
             if event == "call" and (

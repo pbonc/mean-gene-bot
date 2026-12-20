@@ -81,8 +81,8 @@ class DashboardStatus:
 
 class OwnedStatus:
     """Read only verified channel evidence; existence never means healthy."""
-    def __init__(self, twitch, discord, hermes, lore):
-        self.twitch, self.discord, self.hermes, self.lore = twitch, discord, hermes, lore
+    def __init__(self, twitch, discord):
+        self.twitch, self.discord = twitch, discord
 
     def __call__(self) -> DashboardStatus:
         channels = ()
@@ -95,8 +95,6 @@ class OwnedStatus:
             ServiceStatus("Twitch", "channels_joined" if channels else "unknown" if self.twitch is not None else "unavailable",
                           "Joined channels observed; this is not a health check." if channels else "No current joined-channel evidence.", ReconnectStatus()),
             ServiceStatus("Discord", "unknown" if self.discord is not None else "unavailable", "No verified live health signal is exposed by this adapter.", ReconnectStatus()),
-            ServiceStatus("Hermes", "unknown" if self.hermes is not None else "unavailable", "Request/response health is not probed.", ReconnectStatus(reason="Hermes has no persistent connection to reconnect.")),
-            ServiceStatus("Lore", "unknown" if self.lore is not None else "unavailable", "No store health probe is performed."),
         ))
 
 
@@ -218,7 +216,7 @@ class ControlCenterServer:
     async def reconnect(self, request):
         if request["body"]:
             raise web.HTTPBadRequest()
-        if request.match_info["service"] not in {"twitch", "discord", "hermes"}:
+        if request.match_info["service"] not in {"twitch", "discord"}:
             raise web.HTTPNotFound()
         return web.json_response({"error": "Reconnect unsupported", "supported": False}, status=409)
 

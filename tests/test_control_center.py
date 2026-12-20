@@ -57,7 +57,7 @@ class StatusTests(unittest.TestCase):
         secret = 'DO-NOT-SERIALIZE'
         twitch = SimpleNamespace(connected_channels=[SimpleNamespace(name='channel_one'), SimpleNamespace(name='<script>')], token=secret)
         other = SimpleNamespace(config={'api_key':secret}, exception=RuntimeError(secret))
-        status = OwnedStatus(twitch, other, other, other)()
+        status = OwnedStatus(twitch, other)()
         self.assertIsInstance(status, DashboardStatus)
         payload = json.loads(json.dumps(status.to_dict()))
         self.assertEqual(set(payload), {'schema_version','meangene','channels','services'})
@@ -66,14 +66,14 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(payload['services'][0]['state'], 'channels_joined')
         self.assertNotIn(secret, json.dumps(payload))
         self.assertNotIn('config', json.dumps(payload))
-        for service in status.services[:3]:
+        for service in status.services:
             self.assertFalse(service.reconnect.supported)
             self.assertTrue(service.reconnect.reason)
 
     def test_missing_evidence_and_services(self):
-        for status in OwnedStatus(object(), object(), object(), object())().services:
+        for status in OwnedStatus(object(), object())().services:
             self.assertEqual(status.state, 'unknown')
-        for status in OwnedStatus(None, None, None, None)().services:
+        for status in OwnedStatus(None, None)().services:
             self.assertEqual(status.state, 'unavailable')
 
     def test_exception_details_sanitized(self):
@@ -81,14 +81,14 @@ class StatusTests(unittest.TestCase):
             @property
             def connected_channels(self):
                 raise RuntimeError('private failure')
-        payload = json.dumps(OwnedStatus(Broken(), None, None, None)().to_dict())
+        payload = json.dumps(OwnedStatus(Broken(), None)().to_dict())
         self.assertNotIn('private failure', payload)
 
 
 class HTTPTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.now = 10
-        self.provider = Mock(return_value=OwnedStatus(None, None, None, None)())
+        self.provider = Mock(return_value=OwnedStatus(None, None)())
         self.server = ControlCenterServer(ControlCenterSettings(password=PASSWORD), self.provider, clock=lambda:self.now)
         self.client = TestClient(TestServer(self.server.app), cookie_jar=CookieJar(unsafe=True))
         await self.client.start_server()
@@ -153,7 +153,7 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_mutation_security_matrix(self):
         csrf = await self.authenticate()
-        for path in ('/control/logout','/control/api/reconnect/twitch', '/control/api/reconnect/discord','/control/api/reconnect/hermes'):
+        for path in ('/control/logout','/control/api/reconnect/twitch', '/control/api/reconnect/discord'):
             for origin in (None, 'null', 'http://evil.test', 'http://127.0.0.1:8080', 'http://localhost:8090', 'http://127.0.0.1:8090/'):
                 headers = {**self.headers,'X-CSRF-Token':csrf}
                 if origin is not None:
@@ -201,7 +201,7 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unsupported_reconnect_no_lifecycle_calls(self):
         csrf = await self.authenticate()
-        for service in ('twitch','discord','hermes'):
+        for service in ('twitch','discord'):
             response = await self.client.post('/control/api/reconnect/'+service, headers={**self.mutation,'X-CSRF-Token':csrf}, json={})
             self.assertEqual(response.status, 409)
             self.assertFalse((await response.json())['supported'])
@@ -220,7 +220,7 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
         await self.authenticate()
         response = await self.client.get('/control/', headers=self.headers)
         html = await response.text()
-        for destination in ('dashboard','commands','wheel','raffle','lore','hermes','audio-media','logs','settings'):
+        for destination in ('dashboard','commands','wheel','raffle','audio-media','logs','settings'):
             self.assertIn('href="#'+destination+'"', html)
         response = await self.client.get('/control/assets/dashboard.js', headers=self.headers)
         js = await response.text()
@@ -298,14 +298,14 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         main.body = main.body[index:]
         original = OSError('offline bind failure')
         center = SimpleNamespace(start=AsyncMock(side_effect=None if after_center else original), close=AsyncMock(side_effect=RuntimeError('cleanup failure')))
-        bot = SimpleNamespace(hermes_bridge=SimpleNamespace(settings=SimpleNamespace(enabled=False)), lore_store=object(), lore_capture=SimpleNamespace(settings=object(),_moderation_poster=None),close=AsyncMock())
+        bot = SimpleNamespace(close=AsyncMock())
         bot.ticker_cycle_task = Mock(side_effect=original)
         async def overlay():
             await asyncio.Event().wait()
         factory = Mock(return_value=center)
         ns = dict(asyncio=asyncio, logging=Mock(), os=SimpleNamespace(getenv=lambda key, default:default), start_overlay_server_resilient=overlay,
-                  create_bot=Mock(return_value=bot), DiscordOperatorSettings=SimpleNamespace(from_env=lambda:SimpleNamespace(enabled=False)),
-                  DISCORD_AVAILABLE=False, startup_diagnostics=Mock(), ControlCenterSettings=SimpleNamespace(from_env=lambda:ControlCenterSettings(password=PASSWORD)),
+                  create_bot=Mock(return_value=bot),
+                                    DISCORD_AVAILABLE=False, ControlCenterSettings=SimpleNamespace(from_env=lambda:ControlCenterSettings(password=PASSWORD)),
                   ControlCenterServer=factory, OwnedStatus=OwnedStatus)
         exec(compile(ast.Module(body=[main],type_ignores=[]),'offline_main','exec'),ns)
         with self.assertRaises(OSError) as caught:
@@ -314,8 +314,6 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         factory.assert_called_once()
         adapter = factory.call_args.args[1]
         self.assertIs(adapter.twitch, bot)
-        self.assertIs(adapter.hermes, bot.hermes_bridge)
-        self.assertIs(adapter.lore, bot.lore_store)
         center.close.assert_awaited_once()
         bot.close.assert_awaited_once()
         ns['create_bot'].assert_called_once()
