@@ -99,6 +99,7 @@ class LiveStats:
     def __init__(self):
         self.broadcaster_id = None
         self.user_id = None
+        self.role = twitch_auth.live_stats_role()
         self.subs_supported = True
         self._totals_task = None
 
@@ -108,14 +109,14 @@ class LiveStats:
         channel = (os.getenv("TWITCH_CHANNELS") or "").split(",")[0].strip().lstrip("@").lower()
         if not channel:
             return False
-        headers = twitch_auth.auth_headers()
+        headers = twitch_auth.auth_headers(self.role)
         async with session.get(f"{HELIX}/users", params={"login": channel}, headers=headers) as response:
             if response.status != 200:
                 return False
             users = (await response.json()).get("data") or []
         async with session.get(
             "https://id.twitch.tv/oauth2/validate",
-            headers={"Authorization": f"OAuth {twitch_auth.current_token()}"},
+            headers={"Authorization": f"OAuth {twitch_auth.current_token(self.role)}"},
         ) as response:
             if response.status != 200:
                 return False
@@ -129,7 +130,7 @@ class LiveStats:
             async with aiohttp.ClientSession(timeout=REQUEST_TIMEOUT) as session:
                 if not await self._resolve_ids(session):
                     return
-                headers = twitch_auth.auth_headers()
+                headers = twitch_auth.auth_headers(self.role)
                 if self.subs_supported:
                     params = {"broadcaster_id": self.broadcaster_id, "first": 1}
                     async with session.get(f"{HELIX}/subscriptions", params=params, headers=headers) as response:
@@ -139,7 +140,9 @@ class LiveStats:
                             set_value("sub_points", data.get("points"))
                         elif response.status in (401, 403):
                             if response.status == 401:
-                                await twitch_auth.refresh_access_token(stale_token=twitch_auth.current_token())
+                                await twitch_auth.refresh_access_token(
+                                    stale_token=twitch_auth.current_token(self.role), role=self.role
+                                )
                             else:
                                 self.subs_supported = False
                                 LOGGER.warning(
@@ -168,7 +171,7 @@ class LiveStats:
         self._totals_task = asyncio.ensure_future(_later())
 
     async def _subscribe(self, session, session_id):
-        headers = dict(twitch_auth.auth_headers(), **{"Content-Type": "application/json"})
+        headers = dict(twitch_auth.auth_headers(self.role), **{"Content-Type": "application/json"})
         for sub_type, version, needs_moderator in SUBSCRIPTIONS:
             condition = {"broadcaster_user_id": self.broadcaster_id}
             if needs_moderator:

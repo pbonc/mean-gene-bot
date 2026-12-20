@@ -1070,7 +1070,10 @@ async def main():
             logging.info("[AUTH] %s", message if ok else f"Token reload warning: {message}")
 
         twitch_auth.add_token_listener(_apply_refreshed_token)
-        token_maintenance_task = asyncio.create_task(twitch_auth.token_maintenance_loop())
+        maintenance_loops = [asyncio.create_task(twitch_auth.token_maintenance_loop())]
+        if twitch_auth.live_stats_role() == twitch_auth.BROADCASTER:
+            maintenance_loops.append(asyncio.create_task(twitch_auth.token_maintenance_loop(twitch_auth.BROADCASTER)))
+        token_maintenance_task = asyncio.gather(*maintenance_loops)
 
         live_stats_tasks = []
         if os.getenv("LIVE_STATS_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off"):
