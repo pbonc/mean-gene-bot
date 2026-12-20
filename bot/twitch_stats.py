@@ -2,7 +2,10 @@ import os
 import aiohttp
 import datetime
 import asyncio
+from collections.abc import Mapping
 from dotenv import load_dotenv
+
+from bot import twitch_auth
 
 load_dotenv()
 
@@ -12,10 +15,23 @@ TWITCH_CHANNEL = os.getenv("TWITCH_CHANNELS", "").split(",")[0].strip()
 
 API_BASE = "https://api.twitch.tv/helix"
 
-HEADERS = {
-    "Client-ID": TWITCH_CLIENT_ID,
-    "Authorization": f"Bearer {TWITCH_OAUTH_TOKEN}"
-}
+class _LiveHeaders(Mapping):
+    """Helix headers rebuilt on every access so refreshed tokens are picked up."""
+
+    def _current(self):
+        return twitch_auth.auth_headers()
+
+    def __getitem__(self, key):
+        return self._current()[key]
+
+    def __iter__(self):
+        return iter(self._current())
+
+    def __len__(self):
+        return len(self._current())
+
+
+HEADERS = _LiveHeaders()
 
 REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=10, connect=3)
 

@@ -49,6 +49,7 @@ except ImportError:
 from bot.overlay_server import start_overlay_server, broadcast_overlay_message
 from bot.weather_utils import fetch_weather, save_weather_message, get_random_weather_messages, get_any_weather_message
 from bot.oauth_refresh import auto_refresh_if_needed
+from bot import twitch_auth
 from bot.telemetry import log_event, tail_events, telemetry_file_path
 from bot.twitch_watchdog import TwitchWatchdogState, WatchdogAction
 from bot.hermes_bridge import HermesChatBridge, HermesRunClient, HermesSettings
@@ -1193,6 +1194,12 @@ async def main():
 
         connection_watchdog_task = asyncio.create_task(twitch_connection_watchdog())
 
+        def _apply_refreshed_token(_token):
+            ok, message = reload_twitch_token_for_retry()
+            logging.info("[AUTH] %s", message if ok else f"Token reload warning: {message}")
+
+        twitch_auth.add_token_listener(_apply_refreshed_token)
+        token_maintenance_task = asyncio.create_task(twitch_auth.token_maintenance_loop())
         print(f"[BOT] Running {len(tasks)} bot tasks + overlay + ticker...")
         async def create_main_gather(task_group):
             gather_task = asyncio.gather(
@@ -1202,6 +1209,7 @@ async def main():
                 afk_ticker_task,
                 youtube_promo_task,
                 connection_watchdog_task,
+                token_maintenance_task,
             )
             main_task_ref["task"] = gather_task
             return gather_task

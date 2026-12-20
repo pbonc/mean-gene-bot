@@ -10,6 +10,8 @@ from pathlib import Path
 import aiohttp
 from twitchio.ext import commands
 
+from bot import twitch_auth
+
 
 LOGGER = logging.getLogger("new_followers")
 API_BASE = "https://api.twitch.tv/helix"
@@ -125,12 +127,11 @@ class NewFollowerCog(commands.Cog):
         self.moderator_id = str(validation.get("user_id") or "")
         return bool(self.broadcaster_id and self.moderator_id)
 
-    async def _fetch_recent(self):
-        client_id = (os.getenv("TWITCH_CLIENT_ID") or "").strip()
-        token = _normalize_token(os.getenv("TWITCH_OAUTH_TOKEN"))
-        if not client_id or not token:
+    async def _fetch_recent(self, allow_refresh=True):
+        headers = twitch_auth.auth_headers()
+        token = twitch_auth.current_token()
+        if not headers["Client-ID"] or not token:
             return []
-        headers = {"Client-ID": client_id, "Authorization": f"Bearer {token}"}
         timeout = aiohttp.ClientTimeout(total=12, connect=5)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             if not await self._resolve_ids(session, headers):
@@ -141,10 +142,15 @@ class NewFollowerCog(commands.Cog):
                 "first": 20,
             }
             async with session.get(f"{API_BASE}/channels/followers", params=params, headers=headers) as response:
-                if response.status != 200:
-                    self._warn_api("New follower polling failed with Twitch HTTP %s", response.status)
-                    return []
-                return (await response.json()).get("data") or []
+                status = response.status
+                if status == 200:
+                    return (await response.json()).get("data") or []
+        if status == 401 and allow_refresh and await twitch_auth.refresh_access_token(stale_token=token):
+            self.broadcaster_id = None
+            self.moderator_id = None
+            return await self._fetch_recent(allow_refresh=False)
+        self._warn_api("New follower polling failed with Twitch HTTP %s", status)
+        return []
 
     def _remember_event(self, event_key):
         self.state["handled_events"].append(event_key)

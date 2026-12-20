@@ -4,23 +4,20 @@ import logging
 import aiohttp
 from twitchio.ext import commands
 
+from bot import twitch_auth
+
 # Path to derpisms.txt in assets/txt/
 DERPISM_FILE = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", "assets", "txt", "derpisms.txt")
 )
 
 TWITCH_CLIENT_ID = os.getenv("TWITCH_CLIENT_ID")
-TWITCH_OAUTH_TOKEN = os.getenv("TWITCH_OAUTH_TOKEN")
 
 async def get_last_game(twitch_name):
     """Fetch the last game played by the user using Twitch API."""
-    if not TWITCH_CLIENT_ID or not TWITCH_OAUTH_TOKEN:
+    headers = twitch_auth.auth_headers()
+    if not headers["Client-ID"] or not twitch_auth.current_token():
         return None
-
-    headers = {
-        "Client-ID": TWITCH_CLIENT_ID,
-        "Authorization": f"Bearer {TWITCH_OAUTH_TOKEN}"
-    }
 
     async with aiohttp.ClientSession() as session:
         # Get user ID
