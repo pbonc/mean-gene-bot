@@ -9,7 +9,7 @@ from twitchio.ext import commands
 from bot.commands.tts_cog import _speak_text_with_voice
 from bot.gamewatch import (
     football_updates, format_listing, format_update, is_watchable, mlb_updates,
-    should_announce,
+    should_announce, should_announce_nba_tts,
 )
 from bot.sports_api import SportsAPIManager
 
@@ -100,9 +100,11 @@ class GameWatchCog(commands.Cog):
             return
         if selected["sport"] == "MLB" and selected.get("state") == "in":
             selected = await self.sports.enrich_gamewatch_mlb(selected)
+        now = time.monotonic()
         self.watches[selected["id"]] = {
             "game": selected, "channel": ctx.channel, "tts": tts_enabled,
-            "last": dict(selected), "last_at": time.monotonic(), "number": number,
+            "last": dict(selected), "last_at": now, "number": number,
+            "last_tts": dict(selected), "last_tts_at": now,
         }
         if not self.poll_task or self.poll_task.done():
             self.poll_task = self.bot.loop.create_task(self._poll())
@@ -167,8 +169,15 @@ class GameWatchCog(commands.Cog):
                         messages = []
                     for message in messages:
                         await watch["channel"].send(message)
-                        if watch["tts"]:
+                        if watch["tts"] and current["sport"] != "NBA":
                             await _speak_text_with_voice(message, None)
+                    if watch["tts"] and current["sport"] == "NBA" and should_announce_nba_tts(
+                        watch["last_tts"], current, time.monotonic() - watch["last_tts_at"]
+                    ):
+                        accepted, _, _ = await _speak_text_with_voice(format_update(current), None)
+                        if accepted:
+                            watch["last_tts"] = dict(current)
+                            watch["last_tts_at"] = time.monotonic()
                     watch["game"] = current
                     if messages:
                         watch["last_at"] = time.monotonic()

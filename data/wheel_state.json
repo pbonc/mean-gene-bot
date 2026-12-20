@@ -1,41 +1,34 @@
 {
   "slots": {
+    "fal_the_warlock": 1,
     "nate048": 1,
     "tankahdelphia": 1,
-    "deputydawg777": 1,
-    "fal_the_warlock": 1,
-    "livesuieng": 1,
     "snipah201z": 1,
-    "dartswinger73": 1
+    "hoplon5": 1,
+    "livesuieng": 1
   },
   "scores": {
-    "fal_the_warlock": 5,
-    "livesuieng": 4,
-    "nate048": 2,
-    "snipah201z": 2,
-    "deputydawg777": 2
+    "tankahdelphia": 1
   },
-  "last_winner": "fal_the_warlock",
+  "last_winner": "tankahdelphia",
   "remove_on_win": false,
   "wheel_locked": false,
   "last_man_standing": false,
   "order": [
+    "fal_the_warlock",
     "nate048",
     "tankahdelphia",
-    "deputydawg777",
-    "fal_the_warlock",
-    "livesuieng",
     "snipah201z",
-    "dartswinger73"
+    "hoplon5",
+    "livesuieng"
   ],
   "colors": {
-    "nate048": "#2dd4bf",
-    "tankahdelphia": "#defec8",
-    "deputydawg777": "#6366f1",
     "fal_the_warlock": "#fc0303",
-    "livesuieng": "#455455",
-    "snipah201z": "#f59e0b",
-    "dartswinger73": "#a3e635"
+    "nate048": "#38bdf8",
+    "tankahdelphia": "#6366f1",
+    "snipah201z": "#f472b6",
+    "hoplon5": "#ffffff",
+    "livesuieng": "#800b1e"
   },
   "multiplier": 1,
   "manual_users": []

@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 WATCH_WINDOW = timedelta(minutes=15)
 NBA_POINT_GATE = 10
 NBA_TIME_GATE_SECONDS = 180
+NBA_TTS_INTERVAL_SECONDS = 300
 NFL_BIG_PLAY_YARDS = 20
 
 
@@ -25,6 +26,17 @@ def score_leader(game):
     if home == away:
         return "tie"
     return "home" if home > away else "away"
+
+
+def should_announce_nba_tts(previous, current, seconds_since_announcement):
+    """Speak the latest NBA snapshot at most every five minutes, except finals."""
+    if current.get("completed") and not previous.get("completed"):
+        return True
+    if seconds_since_announcement < NBA_TTS_INTERVAL_SECONDS:
+        return False
+    return any(previous.get(key) != current.get(key) for key in (
+        "home_score", "away_score", "period", "state",
+    ))
 
 
 def should_announce(previous, current, seconds_since_announcement):

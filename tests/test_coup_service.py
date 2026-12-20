@@ -16,11 +16,6 @@ def person(name, user_id=None):
     return {"id": user_id or name.casefold(), "login": name.casefold(), "display": name}
 
 
-class FixedRng:
-    def __init__(self, value): self.value = value
-    def random(self): return self.value
-
-
 class CoupServiceTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(); self.clock = Clock()
@@ -43,19 +38,54 @@ class CoupServiceTests(unittest.TestCase):
         self.assertFalse(restored.snapshot()["candidates"][0]["rally_active"])
         self.assertIsNone(restored._candidate("BigE")["rally_session_id"])
 
-    def test_rally_is_required_each_stream_without_consuming_failed_vote(self):
-        self.enter_rally("BigE"); self.service.begin_stream()
-        ok, message = self.service.support(person("Viewer"), "BigE")
-        self.assertFalse(ok); self.assertIn("rally this stream", message)
-        self.service.rally("BigE")
+    def test_support_without_rally_after_entry_stream_and_restart(self):
+        self.service.enter(person("BigE"))
         self.assertTrue(self.service.support(person("Viewer"), "BigE")[0])
+        self.service.begin_stream()
+        self.assertTrue(self.service.support(person("Other"), "BigE")[0])
+        restored = CoupService(self.service.path, self.clock)
+        self.assertTrue(restored.support(person("Third"), "BigE")[0])
 
-    def test_challenger_may_vote_for_self_but_never_gets_graft(self):
-        self.enter_rally("BigE"); self.service.rng = FixedRng(0.0)
-        ok, message = self.service.support(person("BigE"), "BigE")
-        self.assertTrue(ok); self.assertNotIn("GRAFT", message)
-        self.assertEqual(1, self.service.total(self.service._candidate("BigE")))
-        self.assertEqual(1, self.service.state["votes"][-1]["points"])
+    def test_every_fourth_vote_per_candidate_per_stream_gets_graft(self):
+        for name in ("BigE", "Tankahdelphia"):
+            self.service.enter(person(name))
+        for number in range(1, 9):
+            for name in ("BigE", "Tankahdelphia"):
+                voter = name if number == 4 else f"{name}Viewer{number}"
+                ok, message = self.service.support(person(voter), name)
+                self.assertTrue(ok)
+                vote = self.service.state["votes"][-1]
+                self.assertEqual(2 if number % 4 == 0 else 1, vote["points"])
+                self.assertEqual(number % 4 == 0, "GRAFT" in message)
+                self.assertEqual(number % 4 == 0 and name == "BigE", vote["candidate_graft"])
+                self.assertEqual(number % 4 == 0 and name == "Tankahdelphia", vote["commissioner_graft"])
+        for name in ("BigE", "Tankahdelphia"):
+            self.assertEqual(10, self.service.total(self.service._candidate(name)))
+
+    def test_rejected_votes_and_admin_adjustments_do_not_advance_graft(self):
+        self.service.enter(person("BigE"))
+        self.service.adjust("BigE", 10)
+        for number in range(3):
+            self.assertTrue(self.service.support(person(f"Viewer{number}"), "BigE")[0])
+        self.assertFalse(self.service.support(person("Viewer0"), "BigE")[0])
+        self.assertFalse(self.service.support(person("iAmDar"), "BigE")[0])
+        self.assertFalse(self.service.support(person("Other"), "Missing")[0])
+        self.assertEqual(3, len(self.service.state["votes"]))
+        self.assertTrue(self.service.support(person("Fourth"), "BigE")[0])
+        self.assertEqual(2, self.service.state["votes"][-1]["points"])
+        self.assertEqual(15, self.service.total(self.service._candidate("BigE")))
+
+    def test_graft_survives_restart_and_resets_each_stream(self):
+        self.service.enter(person("BigE"))
+        for number in range(3):
+            self.service.support(person(f"Viewer{number}"), "BigE")
+        restored = CoupService(self.service.path, self.clock)
+        self.assertTrue(restored.support(person("Fourth"), "BigE")[0])
+        self.assertEqual(2, restored.state["votes"][-1]["points"])
+        restored.begin_stream()
+        for number in range(1, 5):
+            self.assertTrue(restored.support(person(f"NewViewer{number}"), "BigE")[0])
+            self.assertEqual(2 if number == 4 else 1, restored.state["votes"][-1]["points"])
 
     def test_successful_vote_has_persistent_twelve_hour_cooldown(self):
         self.enter_rally("BigE"); self.enter_rally("Nate")
@@ -81,32 +111,9 @@ class CoupServiceTests(unittest.TestCase):
     def test_iamdar_can_never_vote_even_if_set_as_commissioner(self):
         self.enter_rally("BigE")
         self.service.state["commissioner"] = person("iAmDar")
-        self.service.graft_chance = 1.0
         ok, message = self.service.support(person("iAmDar"), "BigE")
         self.assertFalse(ok); self.assertIn("cannot cast", message)
         self.assertEqual(0, self.service.total(self.service._candidate("BigE")))
-
-    def test_every_fourth_commissioner_self_support_receives_two_point_graft(self):
-        self.enter_rally("Tankahdelphia")
-        self.service.state["commissioner_self_support_attempts"] = 3
-        ok, message = self.service.support(person("Tankahdelphia"), "Tankahdelphia")
-        self.assertTrue(ok); self.assertIn("COMMISSIONER GRAFT", message)
-        self.assertEqual(2, self.service.total(self.service._candidate("Tankahdelphia")))
-        self.assertEqual(2, self.service.state["votes"][-1]["points"])
-        self.assertEqual(4, self.service.state["commissioner_self_support_attempts"])
-
-    def test_commissioner_support_for_others_never_advances_graft(self):
-        self.enter_rally("BigE")
-        self.service.state["commissioner_self_support_attempts"] = 3
-        self.assertTrue(self.service.support(person("Tankahdelphia"), "BigE")[0])
-        self.assertEqual(1, self.service.total(self.service._candidate("BigE")))
-        self.assertEqual(3, self.service.state["commissioner_self_support_attempts"])
-
-    def test_first_three_commissioner_self_support_votes_are_normal(self):
-        self.enter_rally("Tankahdelphia")
-        self.assertTrue(self.service.support(person("Tankahdelphia"), "Tankahdelphia")[0])
-        self.assertEqual(1, self.service.total(self.service._candidate("Tankahdelphia")))
-        self.assertEqual(1, self.service.state["commissioner_self_support_attempts"])
 
     def test_challenger_at_200_sends_top_two_directly_to_runoff(self):
         self.enter_rally("BigE"); self.enter_rally("Tankahdelphia")
@@ -120,21 +127,21 @@ class CoupServiceTests(unittest.TestCase):
     def test_commissioner_at_200_retains_office_without_runoff(self):
         self.enter_rally("Tankahdelphia"); self.enter_rally("BigE")
         self.service.adjust("Tankahdelphia", 199)
-        self.service.rng = FixedRng(0.99)
         self.assertTrue(self.service.support(person("Tankahdelphia"), "Tankahdelphia")[0])
         self.assertEqual("protected", self.service.state["phase"])
         self.assertEqual([], self.service.state["finalists"])
         self.assertEqual("tankahdelphia", self.service.state["history"][-1]["winner"])
 
-    def test_both_runoff_finalists_must_rally_each_stream(self):
+    def test_runoff_finalists_can_receive_votes_without_rally(self):
         self.enter_rally("BigE"); self.enter_rally("Tankahdelphia")
         self.service.adjust("Tankahdelphia", 120); self.service.adjust("BigE", 199)
         self.service.support(person("Viewer"), "BigE")
         self.service.begin_stream()
-        self.assertFalse(self.service.support(person("Other"), "Tankahdelphia")[0])
-        self.assertTrue(self.service.rally("Tankahdelphia")[0])
+        self.assertTrue(self.service.support(person("Other"), "Tankahdelphia")[0])
         self.assertTrue(self.service.support(person("Tankahdelphia"), "Tankahdelphia")[0])
-        self.assertEqual(121, self.service.total(self.service._candidate("Tankahdelphia")))
+        self.assertEqual(122, self.service.total(self.service._candidate("Tankahdelphia")))
+        self.assertTrue(self.service.support(person("BigE"), "BigE")[0])
+        self.assertEqual(201, self.service.total(self.service._candidate("BigE")))
 
     def test_top_two_runoff_eliminates_others_and_throw_rounds_down(self):
         for name, points in (("BigE", 199), ("Nate", 153), ("Karnave", 118)):
@@ -148,7 +155,6 @@ class CoupServiceTests(unittest.TestCase):
 
     def test_resolution_term_starts_next_stream_and_uses_calendar_months(self):
         self.enter_rally("Tankahdelphia"); self.service.adjust("Tankahdelphia", 199)
-        self.service.rng = FixedRng(0.99)
         self.service.support(person("Tankahdelphia"), "Tankahdelphia")
         self.assertTrue(self.service.state["term_pending_start"])
         self.clock.value = datetime(2026, 8, 31, 12, tzinfo=timezone.utc); self.service.begin_stream()

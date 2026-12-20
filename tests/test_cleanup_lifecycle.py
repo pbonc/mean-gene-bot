@@ -59,7 +59,7 @@ class OverlayLifecycleTests(unittest.IsolatedAsyncioTestCase):
         tree = ast.parse((ROOT / "bot/overlay_server.py").read_text(encoding="utf-8"))
         self.runner = SimpleNamespace(setup=AsyncMock(), cleanup=AsyncMock())
         self.site = SimpleNamespace(start=AsyncMock())
-        self.web = SimpleNamespace(Application=Mock(), AppRunner=Mock(return_value=self.runner), TCPSite=Mock(return_value=self.site))
+        self.web = SimpleNamespace(Application=type("FakeApplication", (), {"__init__": lambda self: setattr(self, "router", Mock())}), AppRunner=Mock(return_value=self.runner), TCPSite=Mock(return_value=self.site))
         self.started = [asyncio.Event(), asyncio.Event()]
         self.stopped = [asyncio.Event(), asyncio.Event()]
         async def worker(index):
@@ -73,7 +73,7 @@ class OverlayLifecycleTests(unittest.IsolatedAsyncioTestCase):
         ns.update(asyncio=asyncio, web=self.web, os=SimpleNamespace(path=SimpleNamespace(isdir=lambda _: False, join=lambda *args: "unused")),
                   logging=logging, _runner=None, _background_tasks=set(), _lifecycle_lock=asyncio.Lock(),
                   RuntimeError=RuntimeError, as_overlay_task=lambda: worker(0), rpg_state_task=lambda: worker(1))
-        self.ns = definitions("bot/overlay_server.py", {"start_overlay_server", "shutdown"}, ns)
+        self.ns = definitions("bot/overlay_server.py", {"create_overlay_app", "start_overlay_server", "shutdown"}, ns)
         self.serving = None
 
     async def asyncTearDown(self):
@@ -135,6 +135,25 @@ class OverlayLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.serving.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await self.serving
+        self.runner.cleanup.assert_awaited_once()
+        self.assertIsNone(self.ns["_runner"])
+        self.assertFalse(self.ns["_background_tasks"])
+
+    async def test_cancel_during_bind_with_prepared_app_cleans_partial_runner(self):
+        app = self.ns["create_overlay_app"]()
+        entered = asyncio.Event()
+
+        async def bind():
+            entered.set()
+            await asyncio.Event().wait()
+
+        self.site.start.side_effect = bind
+        self.serving = asyncio.create_task(self.ns["start_overlay_server"](app=app))
+        await asyncio.wait_for(entered.wait(), 1)
+        self.serving.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await self.serving
+        self.web.AppRunner.assert_called_once_with(app)
         self.runner.cleanup.assert_awaited_once()
         self.assertIsNone(self.ns["_runner"])
         self.assertFalse(self.ns["_background_tasks"])

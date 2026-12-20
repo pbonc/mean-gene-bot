@@ -12,14 +12,15 @@ from contextlib import closing
 from typing import Awaitable, Callable
 
 from .config import (
-    BAITS, BAIT_CATCH_WEIGHTS, BOATS, CHEST_TIERS,
+    BAITS, BOATS, CHEST_TIERS,
     GUN_CACHE_CHANCE, MK1220_CATCH_CHANCE,
     JUNK_CATCHES, LAKE_RECORD_BONUS, MEDAL_MULTIPLIERS, PALETTE,
     PERSONAL_BEST_BONUS, PLAYER_SINK_REPAIR_SECONDS, SPECIES, SPECIES_ALIASES, TIER_CHANCES,
     STEVE_ATTACK_CHANCE, STEVE_CATCH_CHANCE, STEVE_CATCH_GOLD, STEVE_CATCH_POINTS,
     STEVE_JOIN_IMMUNITY_SECONDS, STEVE_SAFE_SECONDS,
     STEVE_REPAIR_MAX_SECONDS, STEVE_REPAIR_MIN_SECONDS,
-    TREASURE_CHANCE, WEATHER,
+    TREASURE_CHANCE, WEATHER, BITE_CAP, catch_composition, validate_config,
+    validate_selected_boat, SHERIFF_PLATFORM_IDS, SHERIFF_COSMETIC_NAME,
 )
 
 Broadcaster = Callable[[dict], Awaitable[None]]
@@ -29,6 +30,7 @@ class FishingService:
     """The sole authority for rolls and durable fishing state."""
 
     def __init__(self, db_path: str | None = None, rng: random.Random | None = None):
+        validate_config()
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         self.db_path = db_path or os.path.join(root, "data", "fishing.db")
         self.rng = rng or random.Random()
@@ -100,18 +102,99 @@ class FishingService:
                 db.execute("ALTER TABLE anglers ADD COLUMN steve_catches INTEGER NOT NULL DEFAULT 0")
             if "mk1220" not in columns:
                 db.execute("ALTER TABLE anglers ADD COLUMN mk1220 INTEGER NOT NULL DEFAULT 0")
+            if "selected_boat_tier" not in columns:
+                db.execute("ALTER TABLE anglers ADD COLUMN selected_boat_tier INTEGER")
+            if "boat_tier" not in columns:
+                db.execute("ALTER TABLE anglers ADD COLUMN boat_tier INTEGER NOT NULL DEFAULT 1")
+            # Older/custom schemas may lack the NOT NULL constraint. Recover
+            # missing progression from lifetime gold without touching balances.
+            db.execute("UPDATE anglers SET boat_tier=1 WHERE boat_tier IS NULL")
             migrated = db.execute("SELECT value FROM fishing_meta WHERE key='currency_split_v1'").fetchone()
             if not migrated:
                 # Pre-split builds incorrectly stored fish points in gold. Preserve
                 # that progress as points and restart treasure-only lifetime gold.
-                db.execute("UPDATE anglers SET fishing_points=gold, gold=0, boat_tier=1")
+                db.execute("UPDATE anglers SET fishing_points=max(fishing_points,gold), gold=0")
                 db.execute("INSERT INTO fishing_meta(key,value) VALUES('currency_split_v1','1')")
             gold_grant = db.execute("SELECT value FROM fishing_meta WHERE key='gold_grant_2026_v1'").fetchone()
             if not gold_grant:
                 db.execute("UPDATE anglers SET gold=max(gold,150),boat_tier=max(boat_tier,2) WHERE lower(display_name)!='iamdar'")
-                db.execute("UPDATE anglers SET gold=max(gold,1250),boat_tier=4 WHERE lower(display_name)='iamdar'")
+                db.execute("UPDATE anglers SET gold=max(gold,1250),boat_tier=max(boat_tier,4) WHERE lower(display_name)='iamdar'")
                 db.execute("INSERT INTO fishing_meta(key,value) VALUES('gold_grant_2026_v1','1')")
+            for row in db.execute("SELECT * FROM anglers").fetchall():
+                self._reconcile_boat(db, row)
             db.commit()
+
+    @staticmethod
+    def highest_boat(gold, previous=1):
+        return max(previous, max(b["tier"] for b in BOATS if gold >= b["unlock"]))
+
+    @staticmethod
+    def selected_tier(angler):
+        # Legacy catches clamped table lookups; retain the saved high-water mark.
+        highest = max(1, min(len(BOATS), angler["boat_tier"]))
+        selected = dict(angler).get("selected_boat_tier")
+        try:
+            validate_selected_boat(selected, highest)
+        except ValueError:
+            return highest
+        return selected
+
+    def _reconcile_boat(self, db, row):
+        highest = self.highest_boat(row["gold"], row["boat_tier"])
+        state = dict(row, boat_tier=highest)
+        selected = self.selected_tier(state)
+        db.execute("UPDATE anglers SET boat_tier=?,selected_boat_tier=? WHERE user_id=?",
+                   (highest, selected, row["user_id"]))
+
+    @staticmethod
+    def sheriff_cosmetic(angler):
+        # Display-name fallback is legacy cosmetic compatibility, never authorization.
+        if SHERIFF_PLATFORM_IDS:
+            return str(angler["user_id"]) in SHERIFF_PLATFORM_IDS
+        return str(angler["display_name"]).strip().casefold() == SHERIFF_COSMETIC_NAME
+
+    def boat_state(self, row):
+        result = dict(row)
+        result["selected_boat_tier"] = self.selected_tier(row)
+        result["sheriff_cosmetic"] = self.sheriff_cosmetic(row)
+        return result
+
+    @staticmethod
+    def boat_id(value):
+        value = (value or "").strip().casefold()
+        if value.isdigit():
+            tier = int(value)
+            if 1 <= tier <= len(BOATS):
+                return tier
+        exact = [b for b in BOATS if b["name"].casefold() == value]
+        matches = exact or [b for b in BOATS if value and value != "boat" and f" {value} " in f" {b['name'].casefold()} "]
+        if len(matches) != 1:
+            raise ValueError("Unknown or ambiguous boat. Use a boat number or full name.")
+        return matches[0]["tier"]
+
+    async def set_boat(self, user_id, display_name, selection):
+        tier = self.boat_id(selection)
+        async with self._lock:
+            with closing(self._connect()) as db:
+                self._ensure_angler(db, user_id, display_name)
+                row = db.execute("SELECT * FROM anglers WHERE user_id=?", (user_id,)).fetchone()
+                if tier > row["boat_tier"]:
+                    raise ValueError(f"{BOATS[tier-1]['name']} is locked; unlocks at {BOATS[tier-1]['unlock']:,} lifetime gold.")
+                db.execute("UPDATE anglers SET selected_boat_tier=? WHERE user_id=?", (tier,user_id))
+                row = db.execute("SELECT * FROM anglers WHERE user_id=?", (user_id,)).fetchone()
+                event = self._event("boat_selected", **self.boat_state(row))
+                db.commit()
+        await self._emit(event, snapshot=True)
+        return BOATS[tier-1]
+
+    @classmethod
+    def boat_status_text(cls, row):
+        highest = row["boat_tier"]
+        selected = cls.selected_tier(row)
+        next_boat = BOATS[highest] if highest < len(BOATS) else None
+        suffix = f" Next: {next_boat['name']} at {next_boat['unlock']:,} gold." if next_boat else " All boats unlocked."
+        return (f"Selected: {selected} {BOATS[selected-1]['name']}. Highest: {highest} {BOATS[max(0, min(len(BOATS)-1, highest-1))]['name']}. "
+                f"Lifetime gold: {row['gold']:,}. Available: 1-{max(1, min(len(BOATS), highest))}; !fish boat <number/name>." + suffix)
 
     def set_broadcaster(self, broadcaster: Broadcaster):
         self._broadcast = broadcaster
@@ -145,6 +228,7 @@ class FishingService:
           (user_id,display_name,boat_color,shirt_color,next_action_at,created_at,updated_at)
           VALUES(?,?,?,?,?,?,?)""", (user_id, display_name, self.rng.choice(PALETTE), self.rng.choice(PALETTE), now + self.rng.uniform(12, 30), now, now))
         db.execute("UPDATE anglers SET display_name=?, updated_at=? WHERE user_id=?", (display_name, now, user_id))
+        self._reconcile_boat(db, db.execute("SELECT * FROM anglers WHERE user_id=?", (user_id,)).fetchone())
 
     async def set_enabled(self, user_id: str, display_name: str, enabled: bool):
         if enabled and not await self.is_powered_on():
@@ -188,7 +272,7 @@ class FishingService:
                     return None
                 if row["away_since"] is not None:
                     db.execute("UPDATE anglers SET display_name=?,last_chat_at=?,away_since=NULL,next_action_at=?,updated_at=? WHERE user_id=?", (display_name, now, now + self.rng.uniform(8, 18), now, user_id))
-                    angler = dict(db.execute("SELECT * FROM anglers WHERE user_id=?", (user_id,)).fetchone())
+                    angler = self.boat_state(db.execute("SELECT * FROM anglers WHERE user_id=?", (user_id,)).fetchone())
                     angler["active"] = not angler["cooldown_until"] or angler["cooldown_until"] <= now
                     event = self._event("angler_returned", user_id=user_id, display_name=display_name, angler=angler)
                 else:
@@ -462,41 +546,37 @@ class FishingService:
                 next_at = next_row[0] if next_row else None
         return {"enabled": enabled, "task_running": bool(self._task and not self._task.done()), "weather": weather, "weather_age": max(0, time.time() - changed), "opted_in": opted_in, "active": active, "next_action_in": max(0, next_at - time.time()) if next_at else None}
 
+    @staticmethod
+    def bite_probability(boat, weather_bite, weather):
+        return min(BITE_CAP, .62 * weather_bite + boat["catch_bonus"] + boat.get("weather_bonus", {}).get(weather, 0))
+
     def _roll_catch(self, db, angler, weather):
-        boat = BOATS[max(0, min(3, angler["boat_tier"] - 1))]
-        if self.rng.random() > min(.86, .62 * WEATHER[weather]["bite"] + boat["catch_bonus"]):
+        boat = BOATS[self.selected_tier(angler) - 1]
+        if self.rng.random() > self.bite_probability(boat, WEATHER[weather]["bite"], weather):
             return [self._event("no_catch", user_id=angler["user_id"], display_name=angler["display_name"])]
         events = self._roll_successful_catch(db, angler, weather, second_line=False)
-        if angler["boat_tier"] == 4 and self.rng.random() < boat.get("second_line_chance", 0):
+        if boat.get("second_line_chance", 0) and self.rng.random() < boat["second_line_chance"]:
             current = db.execute("SELECT * FROM anglers WHERE user_id=?", (angler["user_id"],)).fetchone()
             events.extend(self._roll_successful_catch(db, current, weather, second_line=True))
         return events
 
     def _roll_successful_catch(self, db, angler, weather, second_line=False):
         bait = next((b for b in BAITS if b["id"] == angler["active_bait"]), BAITS[0])
-        fish_weights = BAIT_CATCH_WEIGHTS[bait["id"]]
-        choices = list(fish_weights)
-        weights = [fish_weights[s] * WEATHER[weather]["species"][s] for s in choices]
-        remaining = max(0.0, 100.0 - sum(fish_weights.values()))
-        treasure_weight = TREASURE_CHANCE * 100
-        cache_weight = GUN_CACHE_CHANCE * 100
-        steve_weight = STEVE_CATCH_CHANCE * 100
-        rocket_weight = MK1220_CATCH_CHANCE * 100
-        choices.extend(("__treasure__", "__cache__", "__steve__", "__mk1220__", "__junk__"))
-        weights.extend((treasure_weight, cache_weight, steve_weight, rocket_weight, max(.01, remaining - treasure_weight - cache_weight - steve_weight - rocket_weight)))
+        composition = catch_composition(bait["target"], WEATHER[weather])
+        choices, weights = list(composition), list(composition.values())
         outcome = self.rng.choices(choices, weights=weights, k=1)[0]
         common = {"user_id": angler["user_id"], "display_name": angler["display_name"], "second_line": second_line}
         if outcome == "__treasure__":
             chest = self._weighted_choice(CHEST_TIERS, "chance")
-            amount = self.rng.randint(chest["gold_min"], chest["gold_max"])
+            amount = round(self.rng.randint(chest["gold_min"], chest["gold_max"]) * BOATS[self.selected_tier(angler)-1].get("treasure_gold_multiplier", 1.0))
             old_gold = angler["gold"]
             new_gold = old_gold + amount
             old_tier = angler["boat_tier"]
-            new_tier = max(b["tier"] for b in BOATS if new_gold >= b["unlock"])
+            new_tier = self.highest_boat(new_gold, old_tier)
             db.execute("UPDATE anglers SET gold=?,boat_tier=? WHERE user_id=?", (new_gold, new_tier, angler["user_id"]))
             events = [self._event("treasure", **common, chest_tier=chest["id"], gold=amount, total_gold=new_gold)]
             if new_tier > old_tier:
-                events.append(self._event("boat_unlocked", **common, boat_tier=new_tier, boat_name=BOATS[new_tier - 1]["name"]))
+                events.append(self._event("boat_unlocked", **common, boat_tier=new_tier, boat_name=BOATS[new_tier - 1]["name"], selected_boat_tier=self.selected_tier(angler), sheriff_cosmetic=self.sheriff_cosmetic(angler)))
             return events
         if outcome == "__cache__":
             db.execute("UPDATE anglers SET sink_tokens=sink_tokens+1 WHERE user_id=?", (angler["user_id"],))
@@ -505,7 +585,7 @@ class FishingService:
             old_gold = angler["gold"]
             new_gold = old_gold + STEVE_CATCH_GOLD
             old_tier = angler["boat_tier"]
-            new_tier = max(b["tier"] for b in BOATS if new_gold >= b["unlock"])
+            new_tier = self.highest_boat(new_gold, old_tier)
             safe_until = time.time() + STEVE_SAFE_SECONDS
             db.execute(
                 "UPDATE anglers SET fishing_points=fishing_points+?,gold=?,boat_tier=?,steve_catches=steve_catches+1 WHERE user_id=?",
@@ -514,7 +594,7 @@ class FishingService:
             db.execute("INSERT OR REPLACE INTO fishing_meta(key,value) VALUES('steve_safe_until',?)", (str(safe_until),))
             events = [self._event("steve_caught", **common, points=STEVE_CATCH_POINTS, gold=STEVE_CATCH_GOLD, safe_until=safe_until)]
             if new_tier > old_tier:
-                events.append(self._event("boat_unlocked", **common, boat_tier=new_tier, boat_name=BOATS[new_tier - 1]["name"]))
+                events.append(self._event("boat_unlocked", **common, boat_tier=new_tier, boat_name=BOATS[new_tier - 1]["name"], selected_boat_tier=self.selected_tier(angler), sheriff_cosmetic=self.sheriff_cosmetic(angler)))
             return events
         if outcome == "__mk1220__":
             db.execute("UPDATE anglers SET mk1220=mk1220+1 WHERE user_id=?", (angler["user_id"],))
@@ -528,6 +608,10 @@ class FishingService:
         common = {"user_id": angler["user_id"], "display_name": angler["display_name"], "second_line": second_line}
         cfg = SPECIES[species]
         tier, weight = self._roll_tier_and_weight(cfg)
+        multiplier = BOATS[self.selected_tier(angler)-1].get("weight_multiplier", 1.0)
+        if multiplier != 1.0:
+            weight = min(cfg["max"], round(weight * multiplier, 1))
+            tier = self.medal_for_weight(cfg, weight)
         stats = db.execute("SELECT personal_best FROM species_stats WHERE user_id=? AND species=?", (angler["user_id"], species)).fetchone()
         personal_best = not stats or stats["personal_best"] is None or weight > stats["personal_best"]
         db.execute(f"""INSERT INTO species_stats(user_id,species,catches,{tier},personal_best) VALUES(?,?,1,1,?)
@@ -555,6 +639,10 @@ class FishingService:
     def _weighted_choice(self, entries, weight_key):
         return self.rng.choices(entries, weights=[entry[weight_key] for entry in entries], k=1)[0]
 
+    @staticmethod
+    def medal_for_weight(species, weight):
+        return ("bronze", "silver", "gold", "diamond")[sum(weight >= t for t in species["tiers"])]
+
     def _roll_tier_and_weight(self, species):
         roll = self.rng.random()
         cumulative = 0.0
@@ -572,6 +660,8 @@ class FishingService:
             "diamond": (diamond, species["max"]),
         }
         low, high = ranges[tier]
+        # Preserve the legacy rolled medal even at fractional rounding boundaries.
+        # Configured boat weight modifiers reclassify only after modifying weight.
         return tier, round(self.rng.uniform(low, max(low, high)), 1)
 
     def _weather(self, db):
@@ -585,7 +675,7 @@ class FishingService:
                 now = time.time()
                 powered = db.execute("SELECT value FROM fishing_meta WHERE key='enabled'").fetchone()
                 enabled = not powered or powered["value"] == "1"
-                anglers = [dict(r) for r in db.execute("SELECT * FROM anglers WHERE opted_in=1 AND away_since IS NULL ORDER BY lower(display_name)")] if enabled else []
+                anglers = [self.boat_state(r) for r in db.execute("SELECT * FROM anglers WHERE opted_in=1 AND away_since IS NULL ORDER BY lower(display_name)")] if enabled else []
                 for a in anglers:
                     a["active"] = not a["cooldown_until"] or a["cooldown_until"] <= now
                     a["unlocked_baits"] = [b["id"] for b in BAITS if a["fishing_points"] >= b["unlock"]]
@@ -633,7 +723,7 @@ class FishingService:
                 row = db.execute("SELECT * FROM anglers WHERE user_id=?", (user_id,)).fetchone()
                 if not row:
                     return None
-                result = dict(row)
+                result = self.boat_state(row)
                 result["species"] = [dict(r) for r in db.execute("SELECT * FROM species_stats WHERE user_id=?", (user_id,))]
                 return result
 
@@ -643,7 +733,7 @@ class FishingService:
                 row = db.execute("SELECT * FROM anglers WHERE lower(display_name)=lower(?)", (display_name.lstrip("@"),)).fetchone()
                 if not row:
                     return None
-                result = dict(row)
+                result = self.boat_state(row)
                 result["species"] = [dict(r) for r in db.execute("SELECT * FROM species_stats WHERE user_id=?", (row["user_id"],))]
                 return result
 

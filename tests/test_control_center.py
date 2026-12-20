@@ -4,10 +4,12 @@ import asyncio
 import json
 from pathlib import Path
 import re
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
+from bot.custom_text_commands import CustomTextCommands
 from aiohttp import CookieJar, web
 from aiohttp.test_utils import TestClient, TestServer
 from bot.control_center import ControlCenterServer, ControlCenterSettings, OwnedStatus, DashboardStatus
@@ -92,6 +94,12 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
         self.server = ControlCenterServer(ControlCenterSettings(password=PASSWORD), self.provider, clock=lambda:self.now)
         self.client = TestClient(TestServer(self.server.app), cookie_jar=CookieJar(unsafe=True))
         await self.client.start_server()
+        self.directory = tempfile.TemporaryDirectory(dir=ROOT)
+        self.addCleanup(self.directory.cleanup)
+        self.command_path = Path(self.directory.name) / 'commands.json'
+        self.command_path.write_text(json.dumps({'hello': {'response': 'Before'}, 'other': {'response': 'World'}}))
+        self.store = CustomTextCommands(self.command_path)
+        self.server.commands = lambda: self.store
         self.headers = {'Host':'127.0.0.1:8090'}
         self.mutation = {**self.headers, 'Origin':'http://127.0.0.1:8090'}
 
@@ -135,11 +143,59 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 401)
         self.assertFalse(self.server.sessions)
 
+    async def test_malformed_unicode_login_is_bad_request(self):
+        csrf, _ = await self.login_session()
+        response = await self.client.post('/control/login',
+            headers={**self.mutation, 'X-CSRF-Token': csrf}, json={'password': '\ud800'})
+        self.assertEqual(response.status, 400)
+        self.assertFalse(any(session.authenticated for session in self.server.sessions.values()))
+
+    async def test_oversized_command_payload_preserves_state(self):
+        csrf = await self.authenticate()
+        live, before = self.store.entries, self.command_path.read_bytes()
+        with patch.object(self.store, 'mutate') as mutate:
+            response = await self.client.post('/control/api/commands/hello',
+                headers={**self.mutation, 'X-CSRF-Token': csrf},
+                json={'response': 'x' * 5000, 'revision': self.store.snapshot()['revision']})
+            self.assertEqual(response.status, 413)
+            mutate.assert_not_called()
+        self.assertEqual(self.store.entries, live)
+        self.assertEqual(self.command_path.read_bytes(), before)
+
+    async def test_duplicate_origin_and_expired_session_cannot_mutate(self):
+        csrf = await self.authenticate()
+        body = {'response': 'After', 'revision': self.store.snapshot()['revision']}
+        headers = [*self.mutation.items(), ('X-CSRF-Token', csrf),
+                   ('Origin', self.server.settings.origin)]
+        with patch.object(self.store, 'mutate') as mutate:
+            response = await self.client.post('/control/api/commands/hello', headers=headers, json=body)
+            self.assertEqual(response.status, 403)
+            self.now += 3601
+            response = await self.client.post('/control/api/commands/hello',
+                headers={**self.mutation, 'X-CSRF-Token': csrf}, json=body)
+            self.assertEqual(response.status, 401)
+            mutate.assert_not_called()
+
+    async def test_browser_edit_reaches_registered_twitch_callback(self):
+        from bot.commands import custom_text_cog
+        from tests.test_custom_text_cog import FakeBot
+        with patch.object(custom_text_cog, 'COMMAND_FILE', self.command_path):
+            cog = custom_text_cog.CustomTextCog(FakeBot())
+        self.server.commands = lambda: cog.store
+        csrf = await self.authenticate()
+        response = await self.client.post('/control/api/commands/hello',
+            headers={**self.mutation, 'X-CSRF-Token': csrf},
+            json={'response': 'Browser response', 'revision': cog.store.snapshot()['revision']})
+        self.assertEqual(response.status, 200)
+        ctx = SimpleNamespace(send=AsyncMock())
+        await cog.bot.commands['hello']._callback(ctx)
+        ctx.send.assert_awaited_once_with('Browser response')
+
     async def test_protected_content_and_mutations(self):
-        for path in ('/control/', '/control/api/status', '/control/assets/dashboard.js'):
+        for path in ('/control/', '/control/api/status', '/control/assets/dashboard.js', '/control/api/commands'):
             response = await self.client.get(path, headers=self.headers)
             self.assertEqual(response.status, 401)
-        for path in ('/control/logout','/control/api/reconnect/twitch'):
+        for path in ('/control/logout','/control/api/reconnect/twitch', '/control/api/commands/hello'):
             response = await self.client.post(path, headers=self.mutation, json={})
             self.assertEqual(response.status, 401)
         self.provider.assert_not_called()
@@ -153,7 +209,7 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_mutation_security_matrix(self):
         csrf = await self.authenticate()
-        for path in ('/control/logout','/control/api/reconnect/twitch', '/control/api/reconnect/discord'):
+        for path in ('/control/logout','/control/api/reconnect/twitch', '/control/api/reconnect/discord', '/control/api/commands/hello'):
             for origin in (None, 'null', 'http://evil.test', 'http://127.0.0.1:8080', 'http://localhost:8090', 'http://127.0.0.1:8090/'):
                 headers = {**self.headers,'X-CSRF-Token':csrf}
                 if origin is not None:
@@ -229,14 +285,139 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('button.disabled = true', js)
         self.assertNotIn('innerHTML', js)
 
+    async def test_command_list_search_and_shared_edit(self):
+        csrf = await self.authenticate()
+        before = self.command_path.read_bytes()
+        response = await self.client.get('/control/api/commands?q=WORLD', headers=self.headers)
+        data = await response.json()
+        self.assertEqual(data['commands'], [{'name': 'other', 'response': 'World'}])
+        self.assertEqual(before, self.command_path.read_bytes())
+        with patch.object(self.store, 'mutate', wraps=self.store.mutate) as mutate:
+            response = await self.client.post('/control/api/commands/hello',
+                headers={**self.mutation, 'X-CSRF-Token': csrf},
+                json={'response': 'After', 'revision': data['revision']})
+            self.assertEqual(response.status, 200)
+            mutate.assert_called_once_with('edit', 'hello', 'After', actor='control-center', revision=data['revision'])
+        self.assertNotEqual((await response.json())['revision'], data['revision'])
+        self.assertEqual(self.store.entries, json.loads(self.command_path.read_text()))
+        self.assertEqual(self.store.entries['hello']['response'], 'After')
+
+    async def test_command_invalid_payloads_stale_revision_and_save_failure(self):
+        csrf = await self.authenticate()
+        headers = {**self.mutation, 'X-CSRF-Token': csrf}
+        revision = self.store.snapshot()['revision']
+        before = self.command_path.read_bytes()
+        live = self.store.entries
+        cases = [('hello', {'response': value, 'revision': revision}, 400)
+                 for value in (None, 1, '', '  ', 'x' * 401, 'bad\ntext', 'bad\u202etext')]
+        cases += [('hello', body, 400) for body in ({}, {'response': 'ok'},
+                  {'response': 'ok', 'revision': None}, {'response': 'ok', 'revision': ''},
+                  {'response': 'ok', 'revision': revision, 'name': 'renamed'},
+                  {'response': 'ok', 'revision': revision, 'action': 'add'})]
+        cases += [('hello', {'response': 'ok', 'revision': revision, key: 'forged'}, 400)
+                  for key in ('actor', 'updated_by', 'updated_at')]
+        cases += [('unknown', {'response': 'ok', 'revision': revision}, 404),
+                  ('Bad!', {'response': 'ok', 'revision': revision}, 400),
+                  ('hello', {'response': 'ok', 'revision': '0' * 64}, 409)]
+        with patch.object(self.store, '_save') as save:
+            for name, body, status in cases:
+                response = await self.client.post('/control/api/commands/' + name, headers=headers, json=body)
+                self.assertEqual(response.status, status, body)
+            for body in ('[]', 'null', 'invalid'):
+                response = await self.client.post('/control/api/commands/hello',
+                    headers={**headers, 'Content-Type': 'application/json'}, data=body)
+                self.assertEqual(response.status, 400)
+            save.assert_not_called()
+        with patch('bot.custom_text_commands.os.replace', side_effect=OSError('SECRET-PATH')):
+            response = await self.client.post('/control/api/commands/hello', headers=headers,
+                json={'response': 'After', 'revision': revision})
+            self.assertEqual(response.status, 503)
+            self.assertNotIn('SECRET-PATH', await response.text())
+        self.assertEqual(self.store.entries, live)
+        self.assertEqual(self.command_path.read_bytes(), before)
+
+    async def test_twitch_edit_invalidates_browser_revision(self):
+        from bot.commands.custom_text_cog import CustomTextCog
+        csrf = await self.authenticate()
+        revision = self.store.snapshot()['revision']
+        # Execute the real Twitch callback against the same injected state owner.
+        cog = SimpleNamespace(store=self.store, entries=self.store.entries, logger=Mock())
+        ctx = SimpleNamespace(author=SimpleNamespace(is_mod=True, name='tester'),
+            message=SimpleNamespace(content='!cmd edit hello Twitch'), send=AsyncMock())
+        await CustomTextCog.manage_command._callback(cog, ctx)
+        headers = {**self.mutation, 'X-CSRF-Token': csrf}
+        with patch.object(self.store, '_save') as save:
+            response = await self.client.post('/control/api/commands/hello', headers=headers,
+                json={'response': 'Browser', 'revision': revision})
+            self.assertEqual(response.status, 409)
+            save.assert_not_called()
+        revision = self.store.snapshot()['revision']
+        response = await self.client.post('/control/api/commands/hello', headers=headers,
+            json={'response': 'Browser', 'revision': revision})
+        self.assertEqual(response.status, 200)
+
+    async def test_command_provider_unavailable_and_overlay_separate(self):
+        csrf = await self.authenticate()
+        self.server.commands = lambda: None
+        response = await self.client.get('/control/api/commands', headers=self.headers)
+        self.assertEqual(response.status, 503)
+        with patch.object(self.store, 'mutate') as mutate:
+            response = await self.client.post('/control/api/commands/hello',
+                headers={**self.mutation, 'X-CSRF-Token': csrf},
+                json={'response': 'After', 'revision': self.store.snapshot()['revision']})
+            self.assertEqual(response.status, 503)
+            mutate.assert_not_called()
+        for path in ('/wom', '/api/raffle', '/overlay'):
+            response = await self.client.get(path, headers=self.headers)
+            self.assertEqual(response.status, 401)  # /control/ cookie never goes to overlay paths.
+        self.assertTrue(all(route.resource.canonical.startswith('/control/') for route in self.server.app.router.routes()))
+        self.assertNotIn('/control/', (ROOT / 'bot/overlay_server.py').read_text())
+
+    async def test_command_ui_contract(self):
+        await self.authenticate()
+        response = await self.client.get('/control/', headers=self.headers)
+        html = await response.text()
+        for element in ('command-list', 'command-response', 'command-save', 'command-search', 'commands-refresh'):
+            self.assertIn('id="' + element + '"', html)
+        js = (ROOT / 'bot/control_static/dashboard.js').read_text()
+        for text in ('revision:commandRevision', 'response.status === 409', 'Session expired',
+                     'Response saved.', 'commandFailure', 'Latest responses loaded'):
+            self.assertIn(text, js)
+
 
 class LifecycleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_specific_disabled_diagnostics_from_real_startup_branch(self):
+        tree = ast.parse((ROOT / 'bot/main.py').read_text(encoding='utf-8'))
+        branch = next(n for n in ast.walk(tree) if isinstance(n, ast.Try)
+                      and 'settings.validate_overlay_port' in ast.unparse(n)
+                      and any(isinstance(h.type, ast.Name) and h.type.id == 'ValueError' for h in n.handlers))
+        branch.orelse = []  # Exercise only validation/disabled logging, never startup.
+        for settings, reason in (
+            (ControlCenterSettings(host='private-host', password=PASSWORD), 'loopback'),
+            (ControlCenterSettings(port=-1, password=PASSWORD), 'port'),
+            (ControlCenterSettings(password=''), 'missing'),
+            (ControlCenterSettings(password='short-secret'), 'authentication'),
+            (ControlCenterSettings(password=' ' * 20), 'whitespace'),
+            (ControlCenterSettings(port=8081, password=PASSWORD), 'overlay')):
+            logger = Mock()
+            exec(compile(ast.Module(body=[branch], type_ignores=[]), 'offline_validation', 'exec'),
+                 {'settings': settings, 'logging': logger, 'os': SimpleNamespace(getenv=lambda *args: '8080')})
+            logger.warning.assert_called_once()
+            args = logger.warning.call_args.args
+            message = args[0] % args[1:]
+            self.assertIn(reason, message)
+            for secret in (PASSWORD, 'short-secret', 'private-host'):
+                self.assertNotIn(secret, message)
+
     async def test_start_close_and_repeat(self):
         server = ControlCenterServer(ControlCenterSettings(password=PASSWORD), Mock())
         runner = SimpleNamespace(setup=AsyncMock(), cleanup=AsyncMock())
         site = SimpleNamespace(start=AsyncMock())
         with patch('bot.control_center.web.AppRunner', return_value=runner), patch('bot.control_center.web.TCPSite', return_value=site) as factory:
-            await server.start()
+            with self.assertLogs("bot.control_center", level="INFO") as logs:
+                await server.start()
+            self.assertIn("http://127.0.0.1:8090/control/", " ".join(logs.output))
+            self.assertNotIn(PASSWORD, " ".join(logs.output))
             factory.assert_called_once_with(runner,'127.0.0.1',8090)
             with self.assertRaises(RuntimeError):
                 await server.start()
@@ -298,7 +479,7 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         main.body = main.body[index:]
         original = OSError('offline bind failure')
         center = SimpleNamespace(start=AsyncMock(side_effect=None if after_center else original), close=AsyncMock(side_effect=RuntimeError('cleanup failure')))
-        bot = SimpleNamespace(close=AsyncMock())
+        bot = SimpleNamespace(get_cog=Mock(return_value=SimpleNamespace(store=object())), close=AsyncMock())
         bot.ticker_cycle_task = Mock(side_effect=original)
         async def overlay():
             await asyncio.Event().wait()
@@ -312,6 +493,8 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
             await ns['main']()
         self.assertIs(caught.exception, original)
         factory.assert_called_once()
+        self.assertIs(factory.call_args.kwargs["commands"](), bot.get_cog.return_value.store)
+        bot.get_cog.assert_called_once_with("CustomTextCog")
         adapter = factory.call_args.args[1]
         self.assertIs(adapter.twitch, bot)
         center.close.assert_awaited_once()

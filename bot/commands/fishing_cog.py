@@ -225,15 +225,16 @@ class FishingCog(commands.Cog):
                     if not stat:
                         return await ctx.send("No catches recorded for that species.")
                     return await ctx.send(f"🎣 {target['display_name']} — {SPECIES[sid]['name']}: {stat['catches']} catches, biggest {stat['personal_best']:.1f} lb; medals: Bronze {stat['bronze']}, Silver {stat['silver']}, Gold {stat['gold']}, Diamond {stat['diamond']}.")
-                return await ctx.send(f"🎣 {target['display_name']}: {target['total_catches']} fish, {target['fishing_points']:,} Fishing Points, {target['gold']} lifetime gold, tier {target['boat_tier']} {BOATS[target['boat_tier']-1]['name']}, {target['steve_catches']} Steve catch(es), {target['steve_strikes']} Steve strike(s), {target['mk1220']} Mk. 1220 rocket(s), {target['sink_tokens']} sink token(s).")
+                return await ctx.send(f"🎣 {target['display_name']}: {target['total_catches']} fish, {target['fishing_points']:,} Fishing Points, {target['gold']} lifetime gold, selected {BOATS[target['selected_boat_tier']-1]['name']} (highest tier {target['boat_tier']}), {target['steve_catches']} Steve catch(es), {target['steve_strikes']} Steve strike(s), {target['mk1220']} Mk. 1220 rocket(s), {target['sink_tokens']} sink token(s).")
             if sub == "boat":
+                if rest:
+                    selected = await self.service.set_boat(user_id, name, " ".join(rest))
+                    return await ctx.send(f"@{name} selected {selected['tier']}: {selected['name']}.")
                 row = await self.service.angler(user_id)
                 if not row:
-                    return await ctx.send("Use !fish on first.")
-                next_boat = next((b for b in BOATS if b["tier"] > row["boat_tier"]), None)
-                suffix = f" Next: {next_boat['name']} at {next_boat['unlock']} gold." if next_boat else " Max boat unlocked."
-                return await ctx.send(f"🚤 @{name}: {BOATS[row['boat_tier']-1]['name']}, {row['gold']} gold.{suffix}")
-            return await ctx.send("🎣 !fish join|stop|move|GPS|status|bait [species]|boat|boatcolor #RRGGBB|shirt #RRGGBB|sink @user|1220|stats [@user] [species]|records [@user]|record <species>|diamonds • Mods: !fish on|off")
+                    return await ctx.send("Use !fish join first.")
+                return await ctx.send(self.service.boat_status_text(row))
+            return await ctx.send("🎣 !fish join|stop|move|GPS|status|bait [number/species]|boat [number/name]|boatcolor #RRGGBB|shirt #RRGGBB|sink @user|1220|stats [@user] [species]|records [@user]|record <species>|diamonds • Mods: !fish on|off")
         except ValueError as exc:
             await ctx.send(f"🎣 {exc}")
 

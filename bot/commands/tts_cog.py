@@ -4,7 +4,7 @@ import logging
 
 from twitchio.ext import commands
 
-from bot.tts_service import get_tts_service
+from bot.tts_service import PyttsxBackend, get_tts_service
 
 logger = logging.getLogger("tts")
 
@@ -21,10 +21,11 @@ def _identity(author):
 
 
 async def _speak_text_with_voice(message: str, voice_index: int | None = None):
-    """Compatibility adapter retained for GameWatch TTS calls."""
+    """Queue GameWatch announcements with the Windows system speech engine."""
     service = get_tts_service()
-    accepted, _ = service.accept("system:gamewatch", "gamewatch", "GameWatch", message, True)
-    return accepted, service.backend.name, voice_index
+    backend = PyttsxBackend()
+    accepted, _ = service.accept("system:gamewatch", "gamewatch", "GameWatch", message, True, backend=backend)
+    return accepted, backend.name, voice_index
 
 
 class TtsCog(commands.Cog):

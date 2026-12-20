@@ -5,6 +5,7 @@ import asyncio
 from dataclasses import asdict, dataclass, field
 import hashlib
 import hmac
+import logging
 import os
 from pathlib import Path
 import re
@@ -13,6 +14,8 @@ import time
 from typing import Callable, Literal
 
 from aiohttp import web
+from bot.custom_text_commands import CommandError
+from bot.command_inventory import registered_inventory, matches
 
 
 @dataclass(frozen=True)
@@ -35,8 +38,12 @@ class ControlCenterSettings:
             raise ValueError("Control Center requires the 127.0.0.1 loopback literal")
         if type(self.port) is not int or not 1 <= self.port <= 65535:
             raise ValueError("Invalid Control Center port")
-        if not isinstance(self.password, str) or not 16 <= len(self.password) <= 1024 or self.password.isspace():
-            raise ValueError("Control Center authentication is not configured")
+        if not self.password:
+            raise ValueError("Control Center authentication password is missing")
+        if not isinstance(self.password, str) or not 16 <= len(self.password) <= 1024:
+            raise ValueError("Control Center authentication password must be 16-1024 characters")
+        if self.password.isspace():
+            raise ValueError("Control Center authentication password cannot be whitespace only")
 
     def validate_overlay_port(self, configured_port: str):
         try:
@@ -109,11 +116,13 @@ class ControlCenterServer:
     COOKIE = "meangene_control"
     PREFIX = "/control/"
 
-    def __init__(self, settings: ControlCenterSettings, status: Callable[[], DashboardStatus], *, clock=time.monotonic):
+    def __init__(self, settings: ControlCenterSettings, status: Callable[[], DashboardStatus], *, clock=time.monotonic, commands=lambda: None, command_bot=lambda: None):
         settings.validate()
         self.settings = settings
         self._password_digest = hashlib.sha256(settings.password.encode()).digest()
         self.status = status
+        self.commands = commands
+        self.command_bot = command_bot
         self.clock = clock
         self.sessions: dict[str, Session] = {}
         self.runner = None
@@ -124,6 +133,9 @@ class ControlCenterServer:
         self.app.router.add_post("/control/logout", self.logout)
         self.app.router.add_get("/control/", self.dashboard)
         self.app.router.add_get("/control/api/status", self.get_status)
+        self.app.router.add_get("/control/api/commands", self.get_commands)
+        self.app.router.add_post("/control/api/commands", self.create_command)
+        self.app.router.add_post("/control/api/commands/{name}", self.edit_command)
         self.app.router.add_post("/control/api/reconnect/{service}", self.reconnect)
         self.app.router.add_get("/control/assets/{asset}", self.asset)
 
@@ -153,6 +165,8 @@ class ControlCenterServer:
                     raise web.HTTPBadRequest()
                 try:
                     body = await request.json()
+                except web.HTTPRequestEntityTooLarge:
+                    raise
                 except Exception:
                     raise web.HTTPBadRequest() from None
                 if not isinstance(body, dict):
@@ -191,7 +205,11 @@ class ControlCenterServer:
         password = body.get("password")
         if set(body) != {"password"} or not isinstance(password, str) or len(password) > 1024:
             raise web.HTTPBadRequest()
-        if not hmac.compare_digest(hashlib.sha256(password.encode()).digest(), self._password_digest):
+        try:
+            digest = hashlib.sha256(password.encode()).digest()
+        except UnicodeEncodeError:
+            raise web.HTTPBadRequest() from None
+        if not hmac.compare_digest(digest, self._password_digest):
             self.sessions.pop(request.cookies.get(self.COOKIE, ""), None)
             raise web.HTTPUnauthorized()
         self.sessions.pop(request.cookies.get(self.COOKIE, ""), None)
@@ -212,6 +230,47 @@ class ControlCenterServer:
 
     async def get_status(self, request):
         return web.json_response({"status": self.status().to_dict(), "csrf": self._session(request).csrf})
+
+    async def get_commands(self, request):
+        store = self.commands()
+        if store is None:
+            return web.json_response({"error": "Custom commands unavailable."}, status=503)
+        query = request.query.get("q", "")
+        registered = registered_inventory(self.command_bot())
+        inventory = [dict(row, aliases=[], owner=None, category="Custom Text", kind="custom", editable=True)
+                     for row in store.snapshot()["commands"]] + (registered or [])
+        return web.json_response({**store.snapshot(query),
+                                  "inventory": [row for row in inventory if matches(row, query)],
+                                  "registry_available": registered is not None,
+                                  "csrf": self._session(request).csrf})
+
+    async def create_command(self, request):
+        body = request["body"]
+        if set(body) != {"name", "response", "revision"} or body["revision"] is None:
+            return web.json_response({"error": "Supply name, response and revision only."}, status=400)
+        if registered_inventory(self.command_bot()) is None:
+            return web.json_response({"error": "Registered commands unavailable. Refresh before creating."}, status=503)
+        return await self._mutate_command(request, "add", body["name"])
+
+    async def edit_command(self, request):
+        body = request["body"]
+        if set(body) != {"response", "revision"} or body["revision"] is None:
+            return web.json_response({"error": "Supply response and revision only. Command names cannot be changed or created here."}, status=400)
+        return await self._mutate_command(request, "edit", request.match_info["name"])
+
+    async def _mutate_command(self, request, action, name):
+        body = request["body"]
+        store = self.commands()
+        if store is None:
+            return web.json_response({"error": "Custom commands unavailable."}, status=503)
+        try:
+            result = store.mutate(action, name, body["response"],
+                                  actor="control-center", revision=body["revision"])
+        except CommandError as error:
+            status = {"missing": 404, "conflict": 409, "persistence": 503}.get(error.code, 400)
+            message = "Custom command was not found." if error.code == "missing" else str(error)
+            return web.json_response({"error": message, "code": error.code}, status=status)
+        return web.json_response({"ok": True, "revision": result["revision"]})
 
     async def reconnect(self, request):
         if request["body"]:
@@ -242,6 +301,7 @@ class ControlCenterServer:
                     pass  # Preserve the original setup/bind/cancellation failure.
                 raise
             self.runner = runner
+            logging.getLogger(__name__).info("[CONTROL CENTER] Listening at %s/control/", self.settings.origin)
 
     async def close(self):
         async with self._lock:
