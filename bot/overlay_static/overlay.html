@@ -56,17 +56,18 @@
     box-sizing: border-box;
     position: relative;
   }
-  .scrolling {
+  /* The track only ever holds the items near the visible area, so the
+     composited layer stays small no matter how long the full ticker is. */
+  .ticker-track {
     will-change: transform;
     position: absolute;
-    left: 100%;
-    white-space: nowrap;
-    animation: ticker-scroll linear;
-    animation-fill-mode: forwards;
-  }
-  @keyframes ticker-scroll {
-    from { transform: translateX(0); }
-    to { transform: translateX(-100%); }
+    left: 0;
+    top: 0;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    white-space: pre;
+    backface-visibility: hidden;
   }
 
   /* Center display: reserve space at the bottom so it cannot overlap
@@ -110,7 +111,7 @@
     font-family: sans-serif;
     font-weight: 800;
     color: #ffffff;
-    text-shadow: 0 2px 6px rgba(0, 0, 0, 0.85), 0 0 14px rgba(255, 255, 255, 0.35);
+    text-shadow: 0 2px 3px rgba(0, 0, 0, 0.85);
     opacity: 0;
     will-change: transform, opacity;
     animation-name: emoteFall;
@@ -505,73 +506,85 @@ window.onload = () => {
     playOnce();
   }
 
+  const TICKER_PX_PER_SECOND = 90;
+  const TICKER_SEPARATOR = '  |  ';
+  const TICKER_LOOKAHEAD_PX = 400;
+  let tickerFrame = null;
+
+  function stopTickerScroll() {
+    if (tickerFrame !== null) {
+      cancelAnimationFrame(tickerFrame);
+      tickerFrame = null;
+    }
+  }
+
   function showStaticTicker(text) {
+    stopTickerScroll();
     tickerText.innerHTML = '';
     tickerText.textContent = text;
   }
 
+  // Scrolls the ticker one item at a time on a single translated track. Items
+  // are appended just before they enter view and removed once they leave, so
+  // the animated layer stays about one screen wide however long the ticker is.
   function scrollTicker(text, onComplete) {
+    stopTickerScroll();
     tickerText.innerHTML = '';
-    const span = document.createElement('span');
-    span.className = 'scrolling';
-    span.textContent = text;
-    tickerText.appendChild(span);
-
-    // Measure widths to compute a stable duration (px / pxPerSecond)
-    const containerWidth = tickerText.clientWidth || 800;
-    // Force layout to ensure offsetWidth is available
-    const spanWidth = span.offsetWidth || (text.length * 12);
-    const distance = containerWidth + spanWidth; // px to travel
-    // Configure speed: pixels per second. Lower = slower (more readable).
-    const pxPerSecond = 18; // slower for long tickers
-    let duration = distance / pxPerSecond; // seconds
-    // Clamp the duration to avoid extremely short/long runs
-    duration = Math.min(240, Math.max(20, duration)); // clamp between 20s and 240s
-
-    // Position the span and use transforms for animation
-    span.style.left = '0px';
-    span.style.transform = `translateX(${containerWidth}px)`;
-
-    // Use Web Animations API when available for precise control
-    if (span.animate) {
-      const anim = span.animate([
-        { transform: `translateX(${containerWidth}px)` },
-        { transform: `translateX(-${spanWidth}px)` }
-      ], { duration: duration * 1000, easing: 'linear', fill: 'forwards' });
-
-      let finished = false;
-      const finish = () => {
-        if (finished) return;
-        finished = true;
-        tickerText.innerHTML = '';
-        if (onComplete) onComplete();
-      };
-
-      const fallback = setTimeout(() => {
-        try { anim.cancel(); } catch (e) {}
-        finish();
-      }, duration * 1000 + 1500);
-
-      anim.onfinish = () => {
-        clearTimeout(fallback);
-        finish();
-      };
-    } else {
-      // Fallback: use CSS animation (legacy). We approximate duration.
-      const cssDuration = Math.max(20, Math.min(240, duration));
-      span.style.animation = `ticker-scroll ${cssDuration}s linear forwards`;
-      const handler = () => {
-        tickerText.innerHTML = '';
-        if (onComplete) onComplete();
-      };
-      span.addEventListener('animationend', handler, { once: true });
-      setTimeout(() => {
-        if (tickerText.contains(span)) {
-          tickerText.innerHTML = '';
-          if (onComplete) onComplete();
-        }
-      }, cssDuration * 1000 + 1500);
+    const items = String(text).split(' | ').filter(Boolean);
+    if (items.length === 0) {
+      if (onComplete) onComplete();
+      return;
     }
+
+    const track = document.createElement('div');
+    track.className = 'ticker-track';
+    tickerText.appendChild(track);
+
+    const viewWidth = tickerText.clientWidth || 800;
+    const widths = [];
+    let trackWidth = 0;
+    let nextIndex = 0;
+    let x = viewWidth;
+    let lastTime = null;
+    track.style.transform = `translate3d(${x}px, 0, 0)`;
+
+    const appendNext = () => {
+      const span = document.createElement('span');
+      span.textContent = nextIndex === items.length - 1
+        ? items[nextIndex]
+        : items[nextIndex] + TICKER_SEPARATOR;
+      track.appendChild(span);
+      const width = span.offsetWidth || span.textContent.length * 12;
+      widths.push(width);
+      trackWidth += width;
+      nextIndex += 1;
+    };
+
+    const step = (now) => {
+      const dt = lastTime === null ? 0 : Math.min(0.25, (now - lastTime) / 1000);
+      lastTime = now;
+      x -= TICKER_PX_PER_SECOND * dt;
+
+      while (nextIndex < items.length && x + trackWidth < viewWidth + TICKER_LOOKAHEAD_PX) {
+        appendNext();
+      }
+      while (widths.length > 0 && x + widths[0] < 0) {
+        const width = widths.shift();
+        track.removeChild(track.firstChild);
+        trackWidth -= width;
+        x += width;
+      }
+
+      if (nextIndex >= items.length && widths.length === 0) {
+        tickerFrame = null;
+        tickerText.innerHTML = '';
+        if (onComplete) onComplete();
+        return;
+      }
+      track.style.transform = `translate3d(${x}px, 0, 0)`;
+      tickerFrame = requestAnimationFrame(step);
+    };
+    tickerFrame = requestAnimationFrame(step);
   }
 
   // Try all supported extensions, show the first image that loads
@@ -618,7 +631,7 @@ window.onload = () => {
     const width = window.innerWidth || 1920;
     const height = window.innerHeight || 1080;
     const baseCount = Number.isFinite(desiredCount) ? desiredCount : emotes.length;
-    const count = Math.min(3000, Math.max(360, baseCount));
+    const count = Math.min(150, Math.max(40, baseCount));
     const effects = [
       "emoteFall",
       "emoteFallLeft",
@@ -639,6 +652,7 @@ window.onload = () => {
     ];
     const durationSec = Math.max(8, (Number(durationMs) || 15000) / 1000);
     const spawnWindow = Math.max(4.5, durationSec * 0.9);
+    const fragment = document.createDocumentFragment();
     for (let i = 0; i < count; i += 1) {
       const token = emotes[i % emotes.length];
       const span = document.createElement("span");
@@ -665,8 +679,9 @@ window.onload = () => {
       span.style.animationDelay = `${Math.random() * spawnWindow + microStagger}s`;
       span.style.animationDuration = `${5.8 + Math.random() * 6.8}s`;
       span.style.fontSize = `${48 + Math.floor(Math.random() * 50)}px`;
-      emoteShower.appendChild(span);
+      fragment.appendChild(span);
     }
+    emoteShower.appendChild(fragment);
 
     emoteShowerTimeout = setTimeout(() => {
       emoteShower.innerHTML = "";
