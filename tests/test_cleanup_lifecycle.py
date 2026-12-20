@@ -45,6 +45,7 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
         context.__aenter__.return_value = session
         ns = definitions("bot/weather_utils.py", {"fetch_weather", "get_weather_emoji"}, {
             "os": SimpleNamespace(getenv=lambda _: "offline-placeholder"),
+            "WEATHER_TIMEOUT": None,
             "aiohttp": SimpleNamespace(ClientSession=Mock(return_value=context)),
         })
         result = await ns["fetch_weather"]("Chicago")

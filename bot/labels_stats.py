@@ -110,14 +110,6 @@ async def get_ticker_messages():
         return _ticker_cache
 
 
-    def get_ticker_on_deck():
-        """Synchronous helper for overlays: return the currently cached ticker messages.
-
-        This intentionally does not trigger a rebuild; callers that require fresh
-        data should call the async get_ticker_messages().
-        """
-        return list(_ticker_cache) if _ticker_cache else []
-    
     # Build new ticker (guarded by a lock to prevent concurrent, blocking rebuilds)
     global _ticker_lock
     if _ticker_lock is None:
@@ -135,8 +127,8 @@ async def get_ticker_messages():
         _last_ticker_build = now_inner
 
         messages = []
+        failed = False
         try:
-            # Always add encouragement first
             encouragement = await get_raffle_encouragement() if callable(get_raffle_encouragement) else get_raffle_encouragement
             if encouragement:
                 messages.append(encouragement)
@@ -264,13 +256,15 @@ async def get_ticker_messages():
             
         except Exception as e:
             print(f"[TICKER] Error building ticker: {e}")
-            messages.append(f"[ERROR] Ticker data unavailable: {e}")
+            failed = True
 
         # Ensure we always have at least one message
         if not messages:
             messages = ["Ticker: No data available."]
 
-        # Cache the completed ticker (success or handled exception)
+        # A failed build is retried after 30s instead of being cached for the full duration
+        if failed:
+            _last_ticker_build = time.time() - (_ticker_cache_duration - 30)
         _ticker_cache = messages
         print(f"[TICKER] Cached {len(messages)} messages for {_ticker_cache_duration}s")
         return _ticker_cache
