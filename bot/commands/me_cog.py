@@ -12,7 +12,10 @@ import tempfile
 import time
 from datetime import datetime, timezone
 
+import aiohttp
 from twitchio.ext import commands
+
+from bot import twitch_auth
 
 
 LOGGER = logging.getLogger("me")
@@ -23,6 +26,9 @@ QUARTERS_FILE = os.path.join(DATA_DIR, "user_quarters.json")
 SESSION_GAP_SECONDS = 4 * 60 * 60
 SAVE_INTERVAL_SECONDS = 30.0
 COMMAND_COOLDOWN_SECONDS = 5.0
+FOLLOW_RECHECK_SECONDS = 24 * 60 * 60
+HELIX = "https://api.twitch.tv/helix"
+FOLLOW_TIMEOUT = aiohttp.ClientTimeout(total=8, connect=4)
 
 
 def _normalize(name):
@@ -101,6 +107,22 @@ class ProfileStore:
         if self._dirty:
             self.save()
 
+    def follow_info(self, login):
+        user = self.data["users"].get(_normalize(login)) or {}
+        checked = user.get("follow_checked", 0)
+        if self.clock() - checked >= FOLLOW_RECHECK_SECONDS:
+            return None
+        return user.get("followed_at") or ""
+
+    def set_follow(self, login, followed_at):
+        user = self.data["users"].get(_normalize(login))
+        if user is None:
+            return
+        user["followed_at"] = followed_at
+        user["follow_checked"] = self.clock()
+        self._dirty = True
+        self.save()
+
     def profile(self, login):
         user = self.data["users"].get(_normalize(login))
         if not user:
@@ -108,6 +130,14 @@ class ProfileStore:
         session = self.data["session"]
         streak = user["streak"] if user["last_session"] >= session - 1 else 0
         return {**user, "streak": streak}
+
+
+def _month_year(raw):
+    try:
+        parsed = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed.strftime("%b %Y")
 
 
 def read_quarters(login, path=None):
@@ -124,22 +154,66 @@ def read_quarters(login, path=None):
     return total
 
 
-def format_profile(display_name, profile, quarters):
+def format_profile(display_name, profile, quarters, followed_at=None):
     if not profile:
         return f"{display_name}: no profile yet. Chat during a stream to start a streak!"
+    follow = _month_year(followed_at) if followed_at else None
+    follow_text = f" • 💜 Followed {follow}" if follow else ""
     since = datetime.fromtimestamp(profile["first_seen"], timezone.utc).strftime("%b %Y")
     return (
         f"🙋 {display_name} • 🔥 Streak: {profile['streak']} stream(s) "
-        f"(best {profile['best_streak']}) • 🕒 Since {since} • "
+        f"(best {profile['best_streak']}) • 🕒 Since {since}{follow_text} • "
         f"💬 {profile['messages']:,} messages • 💰 {quarters:,} quarters"
     )
 
 
+async def fetch_followed_at(login, user_id=None):
+    """Return the ISO follow timestamp, "" if not following, or None if unknown."""
+    role = twitch_auth.live_stats_role()
+    headers = twitch_auth.auth_headers(role)
+    channel = (os.getenv("TWITCH_CHANNELS") or "").split(",")[0].strip().lstrip("#").lower()
+    if not headers or not channel:
+        return None
+    try:
+        async with aiohttp.ClientSession(timeout=FOLLOW_TIMEOUT) as session:
+            async def user_id_for(name):
+                async with session.get(f"{HELIX}/users", params={"login": name}, headers=headers) as resp:
+                    if resp.status != 200:
+                        return None
+                    rows = (await resp.json()).get("data") or []
+                    return str(rows[0]["id"]) if rows else None
+
+            broadcaster_id = await user_id_for(channel)
+            user_id = user_id or await user_id_for(login)
+            if not broadcaster_id or not user_id:
+                return None
+            moderator_id = broadcaster_id if role == twitch_auth.BROADCASTER else (os.getenv("TWITCH_BOT_ID") or "").strip()
+            params = {"broadcaster_id": broadcaster_id, "moderator_id": moderator_id, "user_id": user_id, "first": 1}
+            async with session.get(f"{HELIX}/channels/followers", params=params, headers=headers) as resp:
+                if resp.status != 200:
+                    return None
+                rows = (await resp.json()).get("data") or []
+                return rows[0].get("followed_at") or "" if rows else ""
+    except (aiohttp.ClientError, ValueError, KeyError):
+        LOGGER.warning("Follow date lookup failed for %s", login)
+        return None
+
+
 class MeCog(commands.Cog):
-    def __init__(self, bot, store=None):
+    def __init__(self, bot, store=None, follow_lookup=fetch_followed_at):
         self.bot = bot
         self.store = store or ProfileStore()
+        self.follow_lookup = follow_lookup
         self._last_use = {}
+
+    async def followed_at(self, login, user_id=None):
+        cached = self.store.follow_info(login)
+        if cached is not None:
+            return cached
+        found = await self.follow_lookup(login, user_id)
+        if found is not None and self.store.profile(login):
+            self.store.set_follow(login, found)
+        return found
 
     @commands.Cog.event()
     async def event_message(self, message):
@@ -160,7 +234,9 @@ class MeCog(commands.Cog):
         self._last_use[key] = now
         login = _normalize(target) if target else key
         display = f"@{target.lstrip('@')}" if target else f"@{ctx.author.name}"
-        await ctx.send(format_profile(display, self.store.profile(login), read_quarters(login)))
+        user_id = str(ctx.author.id) if not target and getattr(ctx.author, "id", None) else None
+        followed = await self.followed_at(login, user_id) if self.store.profile(login) else None
+        await ctx.send(format_profile(display, self.store.profile(login), read_quarters(login), followed))
 
     def cog_unload(self):
         self.store.flush()

@@ -59,6 +59,24 @@ class ProfileTests(unittest.TestCase):
         again = module.ProfileStore(self.store.path, self.clock)
         self.assertEqual(1, again.profile("nate")["messages"])
 
+    def test_follow_date_is_cached_and_shown(self):
+        import asyncio
+
+        calls = []
+
+        async def lookup(login, user_id=None):
+            calls.append(login)
+            return "2024-03-05T10:00:00Z"
+
+        self.stream("nate")
+        cog = module.MeCog(bot=None, store=self.store, follow_lookup=lookup)
+        first = asyncio.run(cog.followed_at("nate"))
+        asyncio.run(cog.followed_at("nate"))
+        self.assertEqual(1, len(calls))
+        text = module.format_profile("@nate", self.store.profile("nate"), 0, first)
+        self.assertIn("Followed Mar 2024", text)
+        self.assertNotIn("Followed", module.format_profile("@n", self.store.profile("nate"), 0, ""))
+
     def test_unknown_user_and_quarters_parsing(self):
         self.assertIsNone(self.store.profile("ghost"))
         path = os.path.join(self.directory.name, "q.json")
