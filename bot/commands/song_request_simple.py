@@ -3,6 +3,7 @@ import json
 import logging
 import asyncio
 import difflib
+import shutil
 import re
 import threading
 
@@ -679,8 +680,16 @@ class SimpleSongManager:
             # I (integrated loudness target): -16 LUFS
             # TP (true peak limit): -1.0 dB
             # LRA (loudness range): 11.0 dB
+            ffmpeg_exe = (
+                os.getenv("FFMPEG_PATH")
+                or shutil.which("ffmpeg")
+                or r'C:\ffmpeg\ffmpeg-8.0.1-essentials_build\bin\ffmpeg.exe'
+            )
+            if not (shutil.which(ffmpeg_exe) or os.path.isfile(ffmpeg_exe)):
+                self.logger.warning("ffmpeg not found; skipping loudness normalization (set FFMPEG_PATH)")
+                return False
             ffmpeg_cmd = [
-                r'C:\ffmpeg\ffmpeg-8.0.1-essentials_build\bin\ffmpeg.exe',
+                ffmpeg_exe,
                 '-i', audio_file,
                 '-af', 'loudnorm=I=-16:TP=-1.0:LRA=11.0',
                 '-q:a', '0',  # Highest quality MP3 encoding
