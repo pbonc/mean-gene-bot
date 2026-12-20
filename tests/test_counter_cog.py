@@ -37,7 +37,9 @@ class CounterTests(unittest.TestCase):
         self.assertEqual("Wins: -5", self.run_cmd("set -5"))
         self.assertIn("Usage", self.run_cmd("set 2.5"))
         self.assertIn("Usage", self.run_cmd("set abc"))
-        self.assertEqual("Wins: 0", self.run_cmd("reset"))
+        self.assertIn("reset", self.run_cmd("reset"))
+        self.assertEqual("No counter has been started.", self.run_cmd("", mod=False))
+        self.assertIn("No counter is running", self.run_cmd("+"))
 
     def test_non_mod_cannot_change(self):
         self.run_cmd("start Wins")

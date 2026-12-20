@@ -120,13 +120,13 @@ class CounterCog(commands.Cog):
             self._save()
             return f"Counter stopped. Final: {state['title']}: {state['value']}"
 
+        if action == "reset":
+            self.state = {"title": "", "value": 0, "active": False}
+            self._save()
+            return "Counter reset. Use !counter start <title> to begin a new one."
+
         if not state["active"]:
             return "No counter is running. Use !counter start <title>."
-
-        if action == "reset":
-            state["value"] = 0
-            self._save()
-            return f"{state['title']}: 0"
 
         if action == "set":
             if len(args) != 2 or not INT_PATTERN.match(args[1]):
