@@ -86,3 +86,7 @@ data/wot_operation_results.json
 data/wot_sold_vehicles.json
 data/custom_text_commands.json
 data/follow_dates.json
+data/coup_state.json
+data/fishing.db
+data/new_follower_state.json
+data/live_stats.json
