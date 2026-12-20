@@ -11,10 +11,12 @@ from bot.google_sheets_sync import write_full_sheet
 
 LOG = logging.getLogger("music_sheets_sync")
 
+PLAYLIST_CACHE_PATH = 'data/playlist_cache.json'
+
 def load_playlist_data() -> List[Dict]:
     """Load playlist data from cache file"""
     try:
-        with open('data/playlist_cache.json', 'r', encoding='utf-8') as f:
+        with open(PLAYLIST_CACHE_PATH, 'r', encoding='utf-8') as f:
             songs = json.load(f)
         return songs
     except Exception as e:
@@ -394,6 +396,8 @@ class MusicSheetsManager:
     
     def __init__(self):
         self.current_queue = []
+        self._last_queue_signature = None
+        self._catalog_mtime = None
         self.is_configured = self._check_configuration()
     
     def _check_configuration(self) -> bool:
@@ -406,16 +410,34 @@ class MusicSheetsManager:
         
         return os.path.exists(json_key_path)
     
+    def _queue_only_sync(self, queue_data: List[Dict]) -> bool:
+        json_key_path = os.getenv('GOOGLE_SERVICE_ACCOUNT_JSON')
+        spreadsheet_id = os.getenv('PLAYLIST_SPREADSHEET_ID')
+        return sync_queue_to_sheets(queue_data, json_key_path, spreadsheet_id, "Current Queue")
+
+    def _catalog_changed(self) -> bool:
+        try:
+            return os.path.getmtime(PLAYLIST_CACHE_PATH) != self._catalog_mtime
+        except OSError:
+            return False
+
     def update_queue(self, queue_data: List[Dict]):
-        """Update queue and sync to sheets automatically"""
+        """Sync the queue sheet; the large catalog sheet is rewritten only when the playlist changed."""
         self.current_queue = queue_data
-        
-        if self.is_configured:
-            try:
-                sync_both_sheets(queue_data)
+
+        if not self.is_configured:
+            return
+        try:
+            signature = json.dumps(queue_data, sort_keys=True, default=str)
+            if self._catalog_changed():
+                self.force_sync_catalog()
+            if signature == self._last_queue_signature:
+                return
+            if self._queue_only_sync(queue_data):
+                self._last_queue_signature = signature
                 LOG.info(f"Auto-synced queue update ({len(queue_data)} songs)")
-            except Exception as e:
-                LOG.error(f"Failed to auto-sync queue: {e}")
+        except Exception as e:
+            LOG.error(f"Failed to auto-sync queue: {e}")
     
     def force_sync_catalog(self) -> bool:
         """Force sync catalog only"""
@@ -425,8 +447,14 @@ class MusicSheetsManager:
         json_key_path = os.getenv('GOOGLE_SERVICE_ACCOUNT_JSON')
         spreadsheet_id = os.getenv('PLAYLIST_SPREADSHEET_ID')
         
-        return sync_catalog_to_sheets(json_key_path, spreadsheet_id, "Catalog")
-    
+        ok = sync_catalog_to_sheets(json_key_path, spreadsheet_id, "Catalog")
+        if ok:
+            try:
+                self._catalog_mtime = os.path.getmtime(PLAYLIST_CACHE_PATH)
+            except OSError:
+                pass
+        return ok
+
     def force_sync_all(self) -> bool:
         """Force sync catalog, queue, and commands"""
         if not self.is_configured:
