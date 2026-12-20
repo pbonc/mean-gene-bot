@@ -74,7 +74,7 @@ class ProfileTests(unittest.TestCase):
         asyncio.run(cog.followed_at("nate"))
         self.assertEqual(1, len(calls))
         text = module.format_profile("@nate", self.store.profile("nate"), 0, first)
-        self.assertIn("Followed Mar 2024", text)
+        self.assertIn("Followed March 05, 2024", text)
         self.assertNotIn("Followed", module.format_profile("@n", self.store.profile("nate"), 0, ""))
 
     def test_unknown_user_and_quarters_parsing(self):
