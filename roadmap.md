@@ -397,6 +397,18 @@ Add new ideas here before scheduling them. Each idea should eventually state the
 
 **Proposed exit criterion:** After a round ends, eligible waiting viewers can enter the next round; `iamdar` can participate while holding the Admiral role; both moderators and the Admiral can award shots; players can fire with coordinate-only commands such as `!A4`; all player-facing Bittleships text uses **Rear Admiral**; and repeated timeouts produce per-player turn limits of 60, 50, 40, then 30 seconds without ever dropping below 30.
 
+## Fishing: Steve and the Mk. 1220
+
+**Status:** Roadmap idea only; not yet scheduled or implemented.
+
+- Using `!fish 1220` on Steve kills him: Steve is gone lake-wide for 2 hours (no attacks, no appearances).
+- Catching Steve disables him for 1 hour (current behavior, kept) and is separate from a 1220 kill.
+- Add distinct chat announcements for each Steve event: Steve caught (who, points, gold, 1-hour safe window), Steve killed by a 1220 (who, 2-hour absence), and Steve returning when either timer ends.
+- Fishing stats stay separate from the shared `!me` profile; `!me` only links to `!fish stats`.
+- Before implementation, define how a 1220 kill interacts with an active catch-protection timer (longer timer wins vs. stacking), and whether a kill awards points or a stat.
+
+**Proposed exit criterion:** A 1220 kill silences Steve for 2 hours, a catch for 1 hour, the longer active window is never shortened, and chat announces the catch, the kill, and Steve's return.
+
 - Additional presentation modes driven by the shared RPG engine
 - Bot management and health dashboard
 - Improved Discord/Twitch cross-platform command ownership
