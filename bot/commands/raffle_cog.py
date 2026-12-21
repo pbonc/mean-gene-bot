@@ -27,7 +27,8 @@ class SimpleRaffleState:
         self._persisted_fields = {}
         self.is_open = False
         self.entries_per_chat = 1
-        self.entries = {}  # user -> int
+        self.entry_limit = None  # max numbers one person may hold on the board; None = unlimited
+
         self.picks = {}    # 'NNN' -> user
         self.winner = None
         self.giveaway_jail_user = "livesuieng"
@@ -83,6 +84,8 @@ class SimpleRaffleState:
             self._persisted_fields = data.copy()
             self.is_open = data.get("is_open", False)
             self.entries_per_chat = data.get("entries_per_chat", 1)
+            limit = data.get("entry_limit")
+            self.entry_limit = limit if isinstance(limit, int) and limit > 0 else None
             self.entries = data.get("entries", {})
             self.picks = data.get("picks", {})
             self.winner = data.get("winner", None)
@@ -110,6 +113,7 @@ class SimpleRaffleState:
             **self._persisted_fields,
             "is_open": self.is_open,
             "entries_per_chat": self.entries_per_chat,
+            "entry_limit": self.entry_limit,
             "entries": self.entries,
             "picks": sorted_picks,
             "winner": self.winner,
@@ -132,13 +136,25 @@ class SimpleRaffleState:
         with open(self.state_file, "w") as f:
             json.dump(data, f, indent=2)
 
-    def open_raffle(self, entries_per_chat):
+    def open_raffle(self, entries_per_chat, entry_limit=None):
         self.is_open = True
         self.entries_per_chat = entries_per_chat
+        self.entry_limit = entry_limit
         self.chat_awarded = set()
         self.first_chatter_awarded = False
         self.first_chatter_user = None
         self.save()
+
+    def _pick_limit_error(self, user, additional):
+        """Return a refusal message when claiming `additional` numbers would exceed the session limit."""
+        if not self.entry_limit:
+            return None
+        held = len(self.user_picks(user))
+        if held + additional <= self.entry_limit:
+            return None
+        remaining = max(0, self.entry_limit - held)
+        return (f"Entry limit is {self.entry_limit} per person this raffle "
+                f"(you have {held} on the board, {remaining} left).")
 
     def close_raffle(self):
         self.is_open = False
@@ -251,6 +267,9 @@ class SimpleRaffleState:
             return False, f"None of your picks were accepted: {errors[0]}"
         if self.entries.get(user, 0) < len(picks_to_make):
             return False, f"Not enough entries left (need {len(picks_to_make)}, have {self.entries.get(user,0)})."
+        limit_error = self._pick_limit_error(user, len(picks_to_make))
+        if limit_error:
+            return False, limit_error
         self.entries[user] -= len(picks_to_make)
         for num in picks_to_make:
             self.picks[num] = user
@@ -268,6 +287,9 @@ class SimpleRaffleState:
             return False, "You must pick at least 1 number."
         if self.entries.get(user, 0) < count:
             return False, f"Not enough entries left (need {count}, have {self.entries.get(user,0)})."
+        limit_error = self._pick_limit_error(user, count)
+        if limit_error:
+            return False, limit_error
         available = [f"{n:03}" for n in range(1000) if f"{n:03}" not in self.picks]
         if len(available) < count:
             return False, f"Not enough available numbers left to pick {count}."
@@ -593,16 +615,27 @@ class RaffleCog(commands.Cog):
                 await ctx.send("Only mods can open the raffle.")
                 return
             entries_per_chat = 1
-            if len(args) > 1:
-                try:
-                    entries_per_chat = int(args[1])
+            entry_limit = None
+            open_args = args[1:]
+            usage = "Usage: !raffle open [entries_per_chat] [limit N]"
+            try:
+                if open_args and open_args[0].lower() != "limit":
+                    entries_per_chat = int(open_args.pop(0))
                     if entries_per_chat < 1:
                         raise ValueError
-                except Exception:
-                    await ctx.send("Usage: !raffle open [entries_per_chat]")
-                    return
-            self.state.open_raffle(entries_per_chat)
+                if open_args:
+                    if len(open_args) != 2 or open_args[0].lower() != "limit":
+                        raise ValueError
+                    entry_limit = int(open_args[1])
+                    if entry_limit < 1:
+                        raise ValueError
+            except ValueError:
+                await ctx.send(usage)
+                return
+            self.state.open_raffle(entries_per_chat, entry_limit)
             message = f"Raffle is now open! Anyone who chats gets {entries_per_chat} free entr{'y' if entries_per_chat == 1 else 'ies'}! First chatter gets a special bonus."
+            if entry_limit:
+                message += f" Limit: {entry_limit} entries per person."
             await ctx.send(message)
             return
 
