@@ -426,7 +426,9 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get('/control/api/srx', headers=self.headers)).status, 503)
         cog = SimpleNamespace(web_snapshot=Mock(return_value={'queue': []}),
                               web_control=AsyncMock(return_value=(True, 'Done.')),
-                              manager=SimpleNamespace(playlist_cache=[{'number': 7, 'title': 'Hello', 'artist': 'Adele'}]))
+                              manager=SimpleNamespace(playlist_cache=[{'number': 7, 'title': 'Hello', 'artist': 'Adele'}],
+                                                      is_song_in_queue=lambda s: None, is_song_on_cooldown=lambda s: False,
+                                                      splice=SimpleNamespace(pool={})))
         bot = SimpleNamespace(get_cog=lambda name: cog if name == 'SongRequestCog' else None, connected_channels=[])
         self.server.command_bot = lambda: bot
         self.assertEqual((await (await self.client.get('/control/api/srx', headers=self.headers)).json()), {'queue': []})

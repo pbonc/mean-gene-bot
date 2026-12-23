@@ -287,6 +287,20 @@ class SpliceIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await self.cog.web_control("bogus"))[0])
         await asyncio.sleep(0)
 
+    async def test_web_queue_from_catalog(self):
+        m = self.manager
+        m.current_queue = [entry(1, "A")]
+        chan = SimpleNamespace(name="Broadcaster")
+        self.assertTrue((await self.cog.web_control("queue", number=50, channel=chan))[0])
+        self.assertTrue((await self.cog.web_control("queue_next", number=60, channel=chan))[0])
+        self.assertEqual([q[0]["number"] for q in m.current_queue], [60, 1, 50])
+        self.assertEqual(m.current_queue[0][1], "Broadcaster")
+        self.assertFalse((await self.cog.web_control("queue", number=50, channel=chan))[0])
+        self.assertFalse((await self.cog.web_control("queue", number=9999, channel=chan))[0])
+        m.max_queue_length = 3
+        self.assertFalse((await self.cog.web_control("queue", number=70, channel=chan))[0])
+        await asyncio.sleep(0)
+
     async def test_non_mod_cannot_manage_splice_broadcaster_can(self):
         self.ctx.author.is_mod = False
         for arg in ("33", "on", "clear", "remove 33", "off"):

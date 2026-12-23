@@ -339,7 +339,11 @@ class ControlCenterServer:
         if needle:
             for song in cog.manager.playlist_cache:
                 if needle in f"{song.get('title','')} {song.get('artist','')} {song.get('number')}".lower():
-                    rows.append({"number": song.get("number"), "title": song.get("title"), "artist": song.get("artist")})
+                    manager = cog.manager
+                    rows.append({"number": song.get("number"), "title": song.get("title"), "artist": song.get("artist"),
+                                 "queued": bool(manager.is_song_in_queue(song)),
+                                 "cooldown": bool(manager.is_song_on_cooldown(song)),
+                                 "splice": song.get("number") in manager.splice.pool})
                     if len(rows) >= 25:
                         break
         return web.json_response({"results": rows})
