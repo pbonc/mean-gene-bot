@@ -8,7 +8,7 @@ function page() {
   cards.hidden = !dashboard;
   document.querySelector('#commands').hidden = key !== 'commands';
   if (key === 'commands') loadCommands();
-  document.querySelector('#notice').textContent = dashboard ? 'Observed runtime evidence; no provider health probes.' : key === 'commands' ? 'Browse built-in commands (read-only) and create or edit custom text commands.' : 'Sprint 1 placeholder · Read-only. No controls are available on this page.';
+  document.querySelector('#notice').textContent = dashboard ? 'Observed runtime evidence; no provider health probes.' : key === 'logs' ? 'Read-only tail of the current log. Secrets are masked.' : key === 'commands' ? 'Browse built-in commands (read-only) and create or edit custom text commands.' : 'Sprint 1 placeholder · Read-only. No controls are available on this page.';
   document.querySelectorAll('nav a').forEach(a => a.setAttribute('aria-current', a.hash === '#' + key ? 'page' : 'false'));
 }
 async function refresh() {
