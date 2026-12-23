@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import random
 import threading
 from calendar import monthrange
 from copy import deepcopy
@@ -37,19 +36,16 @@ def _add_months(value, months=3):
 
 
 class CoupService:
-    def __init__(self, path=DEFAULT_PATH, clock=_now, rng=None, graft_chance=0.20, vote_cooldown_hours=VOTE_COOLDOWN_HOURS):
+    def __init__(self, path=DEFAULT_PATH, clock=_now, vote_cooldown_hours=VOTE_COOLDOWN_HOURS):
         self.path = path
         self.clock = clock
-        self.rng = rng or random.Random()
-        self.graft_chance = max(0.0, min(1.0, float(graft_chance)))
         self.vote_cooldown_hours = max(0.0, float(vote_cooldown_hours))
         self.lock = threading.RLock()
         self.state = self._load()
-        self.state.setdefault("commissioner_self_support_attempts", 0)
         self._clear_startup_rallies()
 
     def _clear_startup_rallies(self):
-        """A bot process restart always requires candidates to rally again."""
+        """Clear optional rally activity from the previous bot process."""
         changed = False
         for candidate in self.state.get("candidates", {}).values():
             if candidate.get("rally_session_id") is not None or candidate.get("rally_until") is not None:
@@ -66,7 +62,7 @@ class CoupService:
             "candidates": {}, "votes": [], "lead_challenger": None, "decision": None,
             "finalists": [], "throws": [], "events": [], "history": [],
             "resolved_at": None, "term_pending_start": False, "term_start": None, "term_expires": None,
-            "milestones": {}, "commissioner_self_support_attempts": 0,
+            "milestones": {},
         }
 
     def _load(self):
@@ -116,7 +112,7 @@ class CoupService:
                 "status": "active", "role": "incumbent" if login == self.state["commissioner"]["login"] else "challenger",
                 "entered_at": _iso(self.clock()), "rally_until": None, "rally_session_id": None}
             self._event("candidate_entered", f"COUP WATCH: @{identity['display']} has entered the race.", [login])
-            self._save(); return True, f"@{identity['display']} has entered the coup. Use `!coup rally` to receive support."
+            self._save(); return True, f"@{identity['display']} has entered the coup. Support them with `!coup @{identity['display']}`."
 
     def rally(self, login):
         with self.lock:
@@ -146,23 +142,22 @@ class CoupService:
             if not candidate: return False, "That user is not an eligible coup candidate."
             if self.state["phase"] == "building" and candidate["status"] != "active": return False, "That candidate cannot receive support."
             if self.state["phase"] == "runoff" and target_login not in self.state["finalists"]: return False, "Only runoff participants may receive support."
-            if not self._rallied(candidate): return False, f"@{candidate['display']} needs to rally this stream before receiving support."
-            commissioner_self_support = (
-                self.state["phase"] == "building"
-                and voter_login == self.state["commissioner"]["login"]
-                and target_login == voter_login
+            # Count accepted votes for this candidate in the current stream only.
+            # Persisted vote history preserves the cadence across bot restarts.
+            candidate_vote_number = 1 + sum(
+                1 for vote in self.state["votes"]
+                if vote.get("session_id") == self.state["session_id"]
+                and vote["candidate"] == target_login
             )
-            if commissioner_self_support:
-                self.state["commissioner_self_support_attempts"] += 1
-            commissioner_graft = (
-                commissioner_self_support
-                and self.state["commissioner_self_support_attempts"] % 4 == 0
-            )
-            points = 2 if commissioner_graft else 1
+            graft = candidate_vote_number % 4 == 0
+            commissioner_graft = graft and target_login == self.state["commissioner"]["login"]
+            candidate_graft = graft and not commissioner_graft
+            points = 2 if commissioner_graft or candidate_graft else 1
             candidate["direct_support"] += points
             self.state["votes"].append({"voter_key": voter_key,
                 "voter_login": voter_login, "candidate": target_login, "points": points,
-                "commissioner_graft": commissioner_graft, "session_id": self.state["session_id"], "timestamp": _iso(self.clock())})
+                "commissioner_graft": commissioner_graft, "candidate_graft": candidate_graft,
+                "session_id": self.state["session_id"], "timestamp": _iso(self.clock())})
             total = self.total(candidate); self._milestone(candidate, total)
             if self.state["phase"] == "building" and total >= 200:
                 if target_login == self.state["commissioner"]["login"]:
@@ -175,6 +170,8 @@ class CoupService:
             elif self.state["phase"] == "runoff" and total >= 300: self._resolve(target_login)
             if commissioner_graft:
                 message = f"COMMISSIONER GRAFT! @{voter['display']}'s vote for @{candidate['display']} mysteriously counts twice. The auditors have been reassigned. {total} coup support."
+            elif candidate_graft:
+                message = f"CAMPAIGN GRAFT! @{voter['display']}'s vote for @{candidate['display']} mysteriously counts twice. The auditors have been reassigned. {total} coup support."
             else:
                 message = f"@{voter['display']} supports @{candidate['display']}! {total} coup support."
             self._save(); return True, message
@@ -259,7 +256,7 @@ class CoupService:
         with self.lock:
             self._refresh_term()
             if self.state["phase"] not in ("eligible", "closed"): return False, "A new coup is not eligible to open."
-            self.state.update(phase="building", coup_id=self.state["coup_id"] + 1, candidates={}, votes=[], lead_challenger=None, decision=None, finalists=[], throws=[], milestones={}, commissioner_self_support_attempts=0)
+            self.state.update(phase="building", coup_id=self.state["coup_id"] + 1, candidates={}, votes=[], lead_challenger=None, decision=None, finalists=[], throws=[], milestones={})
             self._save(); return True, "A new coup is now open for challengers."
 
     def adjust(self, login, amount):

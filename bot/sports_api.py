@@ -66,8 +66,10 @@ class SportsAPIManager:
                 return_exceptions=True,
             )
         games = []
+        failures = []
         for sport, result in zip(leagues, results):
             if isinstance(result, Exception):
+                failures.append(result)
                 now = time.monotonic()
                 last_warning = self._gamewatch_warning_at.get(sport, 0.0)
                 if now - last_warning >= GAMEWATCH_WARNING_INTERVAL:
@@ -80,26 +82,41 @@ class SportsAPIManager:
                     self._gamewatch_warning_at[sport] = now
             else:
                 games.extend(result)
+        if failures and not games:
+            raise RuntimeError("GameWatch scoreboards unavailable") from failures[0]
         return sorted(games, key=lambda game: (game["start_time"], game["sport"], game["id"]))
 
     async def _fetch_gamewatch_league(self, session, sport: str, base: str) -> List[Dict]:
         today = datetime.now().date()
         dates = [(today + timedelta(days=offset)).strftime("%Y%m%d") for offset in (-1, 0, 1)]
+        # ESPN rejects date ranges for these scoreboards. Query individual days
+        # so late games across midnight remain available.
+        payloads = await asyncio.gather(
+            *(self._fetch_gamewatch_day(session, base, date) for date in dates)
+        )
+        events = {}
+        for payload in payloads:
+            for event in payload.get("events", []):
+                events[str(event.get("id"))] = event
+        return self._normalize_gamewatch_events(sport, events.values())
+
+    async def _fetch_gamewatch_day(self, session, base, date):
         for attempt in range(1, GAMEWATCH_RETRY_ATTEMPTS + 1):
             try:
                 async with session.get(
                     f"{base}/scoreboard",
-                    params={"dates": "-".join((dates[0], dates[-1]))},
+                    params={"dates": date},
                 ) as response:
                     response.raise_for_status()
-                    payload = await response.json()
-                break
+                    return await response.json()
             except (aiohttp.ClientError, asyncio.TimeoutError):
                 if attempt == GAMEWATCH_RETRY_ATTEMPTS:
                     raise
                 await asyncio.sleep(0.75 * attempt)
+
+    def _normalize_gamewatch_events(self, sport, events):
         games = []
-        for event in payload.get("events", []):
+        for event in events:
             competitions = event.get("competitions") or []
             if not competitions:
                 continue

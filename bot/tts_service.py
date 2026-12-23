@@ -338,6 +338,7 @@ class SpeechRequest:
     display: str
     text: str
     accepted_at: float
+    backend: SpeechBackend | None = None
 
 
 class TtsService:
@@ -397,7 +398,8 @@ class TtsService:
         self.worker_task = None
         if old_worker and not old_worker.done():
             old_worker.cancel()
-        cancel_backend = getattr(self.backend, "cancel_active", None)
+        active_backend = (self.active_request.backend if self.active_request else None) or self.backend
+        cancel_backend = getattr(active_backend, "cancel_active", None)
         if callable(cancel_backend):
             cancel_backend()
         discarded = 0
@@ -422,18 +424,19 @@ class TtsService:
         wait = max(global_left, user_left)
         return f"TTS is cooling down for {max(1, int(wait + .999))}s." if wait > 0 else None
 
-    def accept(self, user_key, login, display, text, is_mod):
+    def accept(self, user_key, login, display, text, is_mod, *, backend=None):
+        selected_backend = backend or self.backend
         if not self.config.enabled: return False, "TTS is currently disabled."
-        if not self.backend.available(): return False, "TTS is unavailable; configure a DECTalk executable or pyttsx3 fallback."
+        if not selected_backend.available(): return False, "TTS is unavailable; configure a DECTalk executable or pyttsx3 fallback."
         if not text or len(text) > self.config.max_input_length: return False, f"TTS messages must be 1-{self.config.max_input_length} characters."
         reason = self.cooldown_reason(user_key, is_mod)
         if reason: logger.info("[TTS] Cooldown rejection user=%s", login); return False, reason
         if self.config.one_queued_per_user and user_key in self.pending_users: return False, "You already have a TTS message queued."
-        request = SpeechRequest(user_key, login, display, text, self.clock())
+        request = SpeechRequest(user_key, login, display, text, self.clock(), backend)
         try: self.queue.put_nowait(request)
         except asyncio.QueueFull: logger.info("[TTS] Queue rejection user=%s", login); return False, "The TTS queue is full."
         self.pending_users.add(user_key); self.last_global = self.clock(); self.last_user[user_key] = self.clock(); self.ensure_worker()
-        logger.info("[TTS] Accepted user=%s access=%s backend=%s len=%d", login, "moderator" if is_mod else "token", self.backend.name, len(text))
+        logger.info("[TTS] Accepted user=%s access=%s backend=%s len=%d", login, "moderator" if is_mod else "token", selected_backend.name, len(text))
         _console(f"Queued @{display} (characters={len(text)}, waiting={self.queue.qsize()}/{self.config.max_queue_depth})")
         return True, f"TTS queued ({self.queue.qsize()} waiting)."
 
@@ -442,11 +445,12 @@ class TtsService:
         while True:
             request = await self.queue.get()
             self.active_request = request
+            backend = request.backend or self.backend
             _console(f"Playing @{request.display} (waiting behind={self.queue.qsize()})")
             try:
                 watchdog = self.config.max_synthesis_seconds + self.config.max_playback_seconds + 8
                 ok, error = await asyncio.wait_for(
-                    asyncio.to_thread(self.backend.speak, request.text, self.config.max_playback_seconds),
+                    asyncio.to_thread(backend.speak, request.text, self.config.max_playback_seconds),
                     timeout=watchdog,
                 )
                 if not ok:
@@ -458,7 +462,7 @@ class TtsService:
                     _console(f"Playback finished for @{request.display}")
             except asyncio.TimeoutError:
                 self.last_error = "TTS backend watchdog timeout"
-                cancel_backend = getattr(self.backend, "cancel_active", None)
+                cancel_backend = getattr(backend, "cancel_active", None)
                 if callable(cancel_backend):
                     cancel_backend()
                 _console(f"Backend watchdog recovered @{request.display}; continuing queue")

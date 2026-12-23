@@ -685,8 +685,8 @@ async def broadcast_overlay_message(message: dict):
             overlay_clients.discard(ws)
             logging.warning("[OVERLAY] Dropped overlay client due to send failure", exc_info=True)
 
-async def start_overlay_server(host: str = "0.0.0.0", port: int = 8080):
-    """Start the aiohttp overlay server and ticker broadcast task."""
+def create_overlay_app() -> web.Application:
+    """Assemble overlay routes without starting a runner or background tasks."""
     app = web.Application()
     app.router.add_get("/ws", websocket_handler)
     app.router.add_get("/", index)
@@ -754,6 +754,15 @@ async def start_overlay_server(host: str = "0.0.0.0", port: int = 8080):
     cards_dir = CARDS_DIR
     if os.path.isdir(cards_dir):
         app.router.add_static('/cards', cards_dir)
+    return app
+
+
+async def start_overlay_server(
+    host: str = "0.0.0.0", port: int = 8080, app: web.Application | None = None
+):
+    """Serve the supplied (or default) overlay app and own its broadcast tasks."""
+    if app is None:
+        app = create_overlay_app()
     global _runner
     runner = None
     try:

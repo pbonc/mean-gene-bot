@@ -27,7 +27,7 @@ RaffleWriter = load_writer_class()
 UNION_STATE = {
     "entries": {"alice": 10}, "picks": {"007": "alice"},
     "prize": {"description": "Legacy prize"},
-    "is_open": True, "entries_per_chat": 3, "winner": "bob",
+    "is_open": True, "entries_per_chat": 3, "entry_limit": None, "session_picks": {}, "winner": "bob",
     "giveaway_jail_user": "bob", "winning_number": "123",
     "chat_awarded": ["alice"], "first_chatter_awarded": True,
     "first_chatter_user": "alice", "ignored_users": ["ignored"],
@@ -176,6 +176,24 @@ class RaffleOwnershipTests(unittest.TestCase):
         self.assertEqual(3, writer.award_chat_entry("carol"))
         self.assertEqual(0, writer.award_chat_entry("carol"))
         self.assertEqual(UNION_STATE["future_field"], self.read()["future_field"])
+
+    def test_entry_limit_caps_numbers_held_per_person(self):
+        writer = RaffleWriter(self.path)
+        writer.open_raffle(1, 2)
+        writer.entries["dana"] = 10
+        self.assertTrue(writer.pick_numbers("dana", ["100", "101"])[0])
+        ok, message = writer.pick_numbers("dana", ["102"])
+        self.assertFalse(ok)
+        self.assertIn("limit is 2", message)
+        self.assertFalse(writer.pick_random_numbers("dana", 1)[0])
+        self.assertEqual(8, writer.user_entries("dana"))
+        self.assertEqual(2, RaffleWriter(self.path).entry_limit)
+        writer.open_raffle(1, 3)
+        self.assertTrue(writer.pick_numbers("dana", ["102", "103", "104"])[0])
+        self.assertFalse(writer.pick_numbers("dana", ["105"])[0])
+        writer.open_raffle(1)
+        self.assertIsNone(writer.entry_limit)
+        self.assertTrue(writer.pick_numbers("dana", ["105"])[0])
 
     def test_reset_preserves_balances_jackpot_and_unknown_fields(self):
         writer = RaffleWriter(self.path)

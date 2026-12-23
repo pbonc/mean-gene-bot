@@ -29,15 +29,26 @@
   function renderDarFishingStats(row){if(!darFishingStats)return;if(!row){darFishingStats.style.display="none";darFishingStats.innerHTML="";return}darFishingStats.style.display="block";darFishingStats.innerHTML='<strong>🎣 CAPTAIN DAR</strong><div><span>Fishing Points</span><em>'+compactNumber(row.fishing_points)+'</em></div><div><span>Diamonds</span><em>💎 '+compactNumber(row.diamond_count)+'</em></div>'}
   function renderPointsLeaderboard(rows=[]){if(!pointsLeaderboard)return;rows=withoutDar(rows);pointsLeaderboard.innerHTML='<strong>FISHING POINTS</strong>'+rows.map((row,index)=>`<div><b>${index+1}</b><span></span><em>${compactNumber(row.fishing_points)}</em></div>`).join("");rows.forEach((row,index)=>{const name=pointsLeaderboard.children[index+1]?.querySelector("span");if(name)name.textContent=row.display_name})}
   function renderDiamondLeaderboard(rows=[]){if(!diamondLeaderboard)return;rows=withoutDar(rows);diamondLeaderboard.innerHTML='<strong>💎 DIAMOND LEADERS</strong>'+rows.map((row,index)=>`<div><b>${index+1}</b><span></span><em>${compactNumber(row.diamond_count)}</em></div>`).join("");rows.forEach((row,index)=>{const name=diamondLeaderboard.children[index+1]?.querySelector("span");if(name)name.textContent=row.display_name})}
+  function applyBoatAppearance(el,a){
+    const tier=Number(a.selected_boat_tier??a.boat_tier);
+    const normalizedUsername=String(a.display_name??"").trim().toLowerCase();
+    const sheriff=a.sheriff_cosmetic??(normalizedUsername==="deputydawg777");
+    for(const cls of [...el.classList])if(/^tier-\d+$/.test(cls))el.classList.remove(cls);
+    el.classList.add(`tier-${tier}`);
+    el.classList.toggle("sheriff-boat",Boolean(sheriff));
+    el.classList.toggle("sheriff-yacht",Boolean(sheriff)&&tier===4);
+  }
   function boat(a){
     let el=nodes.get(a.user_id),isNew=!el;
     if(!a.active){if(el)el.remove();nodes.delete(a.user_id);return}
-    if(!el){el=document.createElement("div");el.innerHTML='<div class="boat-art"></div><div class="boat-details"></div><div class="person"></div><div class="rod"></div><div class="fishing-line"></div>';el.className=`boat${(hash(a.user_id+"facing")&1)===1?" facing-left":""}`;boats.appendChild(el);nodes.set(a.user_id,el)}
-    const p=safeBoatPoint(position(a)),normalizedUsername=String(a.display_name??"").trim().toLowerCase(),isSheriffYacht=normalizedUsername==="deputydawg777"&&Number(a.boat_tier)===4;el.classList.remove("tier-1","tier-2","tier-3","tier-4");el.classList.add(`tier-${a.boat_tier}`);el.classList.toggle("sheriff-yacht",isSheriffYacht);el.dataset.userId=a.user_id;if(!el.dataset.x)el.dataset.x=String(p.x);if(!el.dataset.y)el.dataset.y=String(p.y);el.style.setProperty("--boat-color",a.boat_color);el.style.setProperty("--shirt-color",a.shirt_color);if(isNew){el.style.left=`calc(${p.x}% - ${mode==="compact"?52:75}px)`;el.style.top=`${p.y}px`;el.style.zIndex=String(100+Math.round(p.y))}
+    if(!el){el=document.createElement("div");el.innerHTML='<div class="boat-model"><div class="boat-art"></div><div class="boat-details"></div><div class="boat-gear"></div><div class="person"></div><div class="rod"></div><div class="fishing-line"></div><div class="boat-siren"></div><div class="boat-sheriff-label">SHERIFF</div></div>';el.className=`boat${(hash(a.user_id+"facing")&1)===1?" facing-left":""}`;boats.appendChild(el);nodes.set(a.user_id,el)}
+    const p=safeBoatPoint(position(a));
+    applyBoatAppearance(el,a);
+    el.dataset.userId=a.user_id;if(!el.dataset.x)el.dataset.x=String(p.x);if(!el.dataset.y)el.dataset.y=String(p.y);el.style.setProperty("--boat-color",a.boat_color);el.style.setProperty("--shirt-color",a.shirt_color);if(isNew){el.style.left=`calc(${p.x}% - ${mode==="compact"?52:75}px)`;el.style.top=`${p.y}px`;el.style.zIndex=String(100+Math.round(p.y))}
   }
   function snapshot(msg){
     document.body.classList.toggle("powered-off",msg.enabled===false);
-    if(powerStatus){powerStatus.classList.toggle("off",msg.enabled===false);powerStatus.innerHTML=msg.enabled===false?'<strong>FISHING OFF</strong><span>The lake is empty. Join again when it reopens.</span>':'<strong>FISHING ON</strong><span>Type !fish join to launch your boat.</span><span>Treasure Gold upgrades boats automatically.</span><span>Customize: !fish boatcolor #RRGGBB</span>'}
+    if(powerStatus){powerStatus.classList.toggle("off",msg.enabled===false);powerStatus.innerHTML=msg.enabled===false?'<strong>FISHING OFF</strong><span>The lake is empty. Join again when it reopens.</span>':'<strong>FISHING ON</strong><span>Type !fish join to launch your boat.</span><span>Lifetime Gold unlocks boats; select with !fish boat.</span><span>Customize: !fish boatcolor #RRGGBB</span>'}
     const current=new Set(msg.anglers.map(a=>a.user_id));for(const [id,el] of nodes){if(!current.has(id)){el.remove();nodes.delete(id)}}
     msg.anglers.forEach(boat);renderDarFishingStats(msg.iamdar_stats);renderPointsLeaderboard(msg.points_leaderboard||[]);renderDiamondLeaderboard(msg.diamond_leaderboard||[]);setWeather(msg.weather,msg.weather_boosted_species||[]);if(mode==="afk")label.style.display=msg.enabled===false?"none":"";else if(msg.enabled===false)label.textContent="⏻";
   }
@@ -57,6 +68,7 @@
   function event(msg){
     if(seen.has(msg.event_id))return;seen.add(msg.event_id);if(seen.size>300)seen.delete(seen.values().next().value);
     const p=msg.payload, el=nodes.get(p.user_id);
+    if(msg.kind==="boat_selected"&&el)applyBoatAppearance(el,p);
     if((msg.kind==="angler_moved"||(msg.kind==="angler_activity"&&p.activity==="cruising"))&&el)moveBoatTo(el,position({user_id:p.user_id+msg.event_id}));
     if(msg.kind==="angler_inactive"&&el)sendBoatAway(el,p.user_id);
     if(msg.kind==="angler_returned")welcomeBoat(p.angler);

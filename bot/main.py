@@ -46,7 +46,7 @@ try:
 except ImportError:
     DISCORD_AVAILABLE = False
     print("[DISCORD] discord.py not available, Discord features disabled")
-from bot.overlay_server import start_overlay_server, broadcast_overlay_message
+from bot.overlay_server import create_overlay_app, start_overlay_server, broadcast_overlay_message
 from bot.weather_utils import fetch_weather, save_weather_message, get_random_weather_messages, get_any_weather_message
 from bot.oauth_refresh import auto_refresh_if_needed
 from bot import twitch_auth
@@ -385,13 +385,19 @@ class Bot(commands.Bot):
                 # Add label stats (top b/g/d, top 3 g, etc.)
                 from bot.labels_stats import read_label
                 try:
+                    from bot.supporter_ledger import ledger, merge_top_label
+                    top3_g = merge_top_label(read_label('Top 3 G'), ledger.top("gifted"))
+                    top3_b = merge_top_label(read_label('Top 3 B'), ledger.top("bits"))
+                except Exception:
+                    top3_g, top3_b = read_label('Top 3 G'), read_label('Top 3 B')
+                try:
                     core_messages.extend([
                         f"Top B: {read_label('Top B')}",
                         f"Top G: {read_label('Top G')}",
                         f"Top D: {read_label('Top D')}",
-                        f"Top 3 G: {read_label('Top 3 G')}",
+                        f"Top 3 G: {top3_g or 'N/A'}",
                         f"Top 3 D: {read_label('Top 3 D')}",
-                        f"Top 3 B: {read_label('Top 3 B')}"
+                        f"Top 3 B: {top3_b or 'N/A'}"
                     ])
                 except Exception:
                     pass
@@ -493,6 +499,7 @@ class Bot(commands.Bot):
             client_secret=TWITCH_CLIENT_SECRET,
             bot_id=TWITCH_BOT_ID,
             prefix='!',
+            case_insensitive=True,
             initial_channels=TWITCH_CHANNELS
         )
         self.discord_client = None
@@ -695,7 +702,7 @@ if DISCORD_AVAILABLE:
         def __init__(self):
             intents = discord.Intents.default()
             intents.message_content = True
-            super().__init__(command_prefix='!', intents=intents)
+            super().__init__(command_prefix='!', intents=intents, case_insensitive=True)
 
         async def on_ready(self):
             print(f'[DISCORD] Bot logged in as {self.user}')
@@ -791,6 +798,8 @@ async def main():
         print("[BOT] Continuing startup, but Twitch connection may fail...")
 
     async def start_overlay_server_resilient():
+        overlay_app = create_overlay_app()
+        # Register future feature-local HTTP and WebSocket routes here, before serving.
         host = (os.getenv("OVERLAY_HOST") or "0.0.0.0").strip() or "0.0.0.0"
         configured_port = (os.getenv("OVERLAY_PORT") or "8080").strip()
         try:
@@ -801,7 +810,7 @@ async def main():
 
         for port in (base_port, base_port + 1, base_port + 2):
             try:
-                await start_overlay_server(host=host, port=port)
+                await start_overlay_server(host=host, port=port, app=overlay_app)
                 return
             except OSError as overlay_error:
                 # WinError 10048: address already in use.
@@ -918,10 +927,12 @@ async def main():
         try:
             settings.validate()
             settings.validate_overlay_port(os.getenv("OVERLAY_PORT", "8080"))
-        except ValueError:
-            logging.warning("[CONTROL CENTER] Disabled: invalid or missing local configuration")
+        except ValueError as error:
+            logging.warning("[CONTROL CENTER] Disabled: %s", error)
         else:
-            control_center = ControlCenterServer(settings, OwnedStatus(bot, discord_bot))
+            control_center = ControlCenterServer(settings, OwnedStatus(bot, discord_bot),
+                commands=lambda: getattr(bot.get_cog("CustomTextCog"), "store", None),
+                command_bot=lambda: bot)
             await control_center.start()
 
         # Start ticker cycle tasks

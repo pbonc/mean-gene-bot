@@ -14,6 +14,8 @@ from twitchio.ext import commands
 from typing import Dict, List, Optional
 from datetime import datetime, timezone, timedelta
 
+from bot.srx_splice import AUTO, Splice
+
 # Import the new music sheets manager
 try:
     from bot.music_sheets_sync import music_sheets_manager
@@ -297,6 +299,7 @@ class SimpleSongManager:
         self.current_queue = []  # [(song_info, username, timestamp)]
         self.quarters_per_youtube_request = 1
         self.max_queue_length = 50
+        self.splice = Splice(os.path.join(DATA_DIR, "srx_splice.json"))
         
         # Playback state
         self.is_playing = False
@@ -929,6 +932,18 @@ class SimpleSongManager:
                 SimpleSongManager._consecutive_403_count = 0
             return (False, 0)
 
+    def queued_request_count(self) -> int:
+        """Queue entries that are real requests (automatic splice fillers excluded)."""
+        return sum(1 for item in self.current_queue if not item[0].get(AUTO))
+
+    def reflow_splice(self):
+        """Re-plan the queue so SRX Splice reservations match current requests."""
+        planned = self.splice.reorder(
+            self.current_queue, self.playlist_cache, on_cooldown=self.is_song_on_cooldown)
+        if planned != self.current_queue:
+            self.current_queue[:] = planned
+            asyncio.create_task(self._async_sync_queue_to_sheets())
+
     def find_playlist_song(self, number: int) -> Optional[Dict]:
         for song in self.playlist_cache:
             if song['number'] == number:
@@ -974,15 +989,18 @@ class SimpleSongManager:
         # Check for full URLs
         if 'youtube.com' in text or 'youtu.be' in text:
             return True
-        # Check for raw video ID (YouTube video IDs are 11 chars, letters/numbers/_/-)
+        # Raw video ID: 11 chars, but plain 11-letter words ("compliments") are search terms.
         import re
         if re.fullmatch(r'[A-Za-z0-9_-]{11}', text):
-            return True
+            looks_like_word = text.isalpha() and (text.islower() or text[1:].islower())
+            return not looks_like_word
         return False
 
     def is_song_in_queue(self, song_to_check: Dict) -> Optional[Dict]:
         """Check if a song is already in the queue. Returns the matching queue entry if found."""
         for song_info, username, timestamp in self.current_queue:
+            if song_info.get(AUTO):
+                continue
             # For playlist songs, compare by song number
             if song_to_check.get('number') and song_info.get('number'):
                 if song_to_check['number'] == song_info['number']:
@@ -2160,6 +2178,13 @@ class SimpleSongManager:
                     music_state_manager.stop_playback()
                 return False
             
+            # Turning Splice off or editing its pool mid-download must not start a stale filler.
+            if song_info.get(AUTO) and not self.splice.valid_automatic(song_info):
+                self.logger.info(f"Discarding stale SRX Splice song: {song_info.get('title', 'Unknown')}")
+                if MUSIC_STATE_AVAILABLE and music_state_manager:
+                    music_state_manager.stop_playback()
+                return False
+
             # If we had to fall back to a cached file, update display info to match what will actually play
             effective_song_info = song_info
             if (self.last_fallback_audio_file and self.last_fallback_song_info and
@@ -2209,6 +2234,7 @@ class SimpleSongManager:
             self.pause_started_at = None
             
             self.logger.info(f"🎵 Playing: {effective_song_info['title']} (requested by {username}) via {self.audio_backend}")
+            self.splice.played(song_info, username)
             
             # Increment play count for playlist songs (not user requests)
             if username == "AutoPlaylist":
@@ -2685,6 +2711,7 @@ class SimpleSongManager:
             return None
         
         # If there's a song in queue, play it
+        self.reflow_splice()
         if self.current_queue:
             song_info, username, timestamp = self.current_queue.pop(0)
             # Sync to Google Sheets in background to avoid blocking playback transition
@@ -2696,6 +2723,7 @@ class SimpleSongManager:
             
             success = await self.play_song(song_info, username, chat_channel)
             if success:
+                self.reflow_splice()
                 if chat_channel:
                     played_info = self.current_song_info[0] if self.current_song_info else song_info
                     song_number = played_info.get('number', 'Unknown')
@@ -2703,6 +2731,11 @@ class SimpleSongManager:
                     await chat_channel.send(f"🎵 Now playing: {played_info['title']} by {played_info['artist']}" + (f" — Play it: {command}" if command else ""))
                 return (self.current_song_info[0], username) if self.current_song_info else (song_info, username)
             else:
+                if song_info.get(AUTO):
+                    # A failed filler is excluded briefly and never enters the paid retry/refund path.
+                    self.splice.failed(song_info)
+                    self.reflow_splice()
+                    return None
                 # If it's any song with a YouTube URL that failed, start background download and re-queue
                 if has_youtube_url:
                     song_desc = f"#{song_info.get('number', 'Unknown')}: {song_info.get('title', 'Unknown')}" if song_info.get('number') else song_info.get('title', 'Unknown')
@@ -2842,6 +2875,7 @@ class SongRequestCog(commands.Cog):
             await ctx.send("❌ You don't have any songs in the queue to remove.")
             return
 
+        self.manager.reflow_splice()
         song_info, queue_username, timestamp = removed
         refund_text = ""
         quarters_spent = song_info.get('quarters_spent', 0)
@@ -2853,6 +2887,46 @@ class SongRequestCog(commands.Cog):
 
         title = song_info.get('title', 'Your song')
         await ctx.send(f"🗑️ Removed your last queued song: {title}.{refund_text}")
+
+    async def _handle_splice_command(self, ctx, argument):
+        """Mod/broadcaster-only SRX Splice controls: on|off|<n>|remove <n>|clear."""
+        author = ctx.author
+        channel_name = getattr(ctx.channel, "name", None)
+        if not (author.is_mod or author.is_broadcaster
+                or (channel_name and author.name.lower() == channel_name.lower())):
+            return
+        usage = "Usage: `!srx splice on|off|<number>|remove <number>|clear`"
+        splice = self.manager.splice
+        parts = (argument or "").split()
+        if not parts or len(parts) > 2:
+            await ctx.send(f"❌ {usage}")
+            return
+        word = parts[0].lower()
+        if len(parts) == 1 and word in ("on", "off"):
+            splice.set_enabled(word == "on")
+            self.manager.reflow_splice()
+            await ctx.send(f"🧵 SRX Splice {'on' if splice.enabled else 'off'}. ({len(splice.pool)} songs in pool)")
+        elif len(parts) == 1 and word == "clear":
+            splice.clear()
+            self.manager.reflow_splice()
+            await ctx.send("🧵 SRX Splice pool cleared.")
+        elif len(parts) == 1 and word.isdigit():
+            number = int(word)
+            if not self.manager.find_playlist_song(number):
+                await ctx.send(f"❌ Song #{number} not found in playlist.")
+            elif splice.add(number):
+                self.manager.reflow_splice()
+                await ctx.send(f"🧵 Added #{number} to the SRX Splice pool.")
+            else:
+                await ctx.send(f"❌ #{number} is already in the SRX Splice pool.")
+        elif len(parts) == 2 and word == "remove" and parts[1].isdigit():
+            if splice.remove(int(parts[1])):
+                self.manager.reflow_splice()
+                await ctx.send(f"🧵 Removed #{parts[1]} from the SRX Splice pool.")
+            else:
+                await ctx.send(f"❌ #{parts[1]} is not in the SRX Splice pool.")
+        else:
+            await ctx.send(f"❌ {usage}")
 
     @commands.command(name="wrongsong")
     async def wrongsong_command(self, ctx):
@@ -2869,6 +2943,10 @@ class SongRequestCog(commands.Cog):
 
         username = ctx.author.name
         action_or_request = action_or_request.strip()
+
+        if action_or_request.lower() == "splice":
+            await self._handle_splice_command(ctx, url)
+            return
 
         # Check for playback control subcommands (mod-only)
         if action_or_request.lower() == "start":
@@ -3103,7 +3181,7 @@ class SongRequestCog(commands.Cog):
             await ctx.send(f"❌ Song #{number} \"{song['title']}\" by {song['artist']} is on cooldown for {remaining_minutes} more minutes to prevent overplay.")
             return
 
-        if len(self.manager.current_queue) >= self.manager.max_queue_length:
+        if self.manager.queued_request_count() >= self.manager.max_queue_length:
             await ctx.send("❌ Queue is full! Try again later.")
             return
 
@@ -3132,6 +3210,7 @@ class SongRequestCog(commands.Cog):
         # Add to queue (playlist requests are FREE)
         queue_item = (song, username, datetime.now())
         self.manager.current_queue.append(queue_item)
+        self.manager.reflow_splice()
         
         # Sync to Google Sheets asynchronously (don't block)
         asyncio.create_task(self.manager._async_sync_queue_to_sheets())
@@ -3139,7 +3218,8 @@ class SongRequestCog(commands.Cog):
         # Pre-cache next random song for smooth auto-playlist after queue
         asyncio.create_task(self.manager.pre_cache_next_random())
         
-        position = len(self.manager.current_queue)
+        position = next((i for i, item in enumerate(self.manager.current_queue, 1) if item is queue_item),
+                        len(self.manager.current_queue))
         
         # Show duration if available and indicate it's a YouTube stinger
         duration_str = ""
@@ -3174,7 +3254,7 @@ class SongRequestCog(commands.Cog):
             await ctx.send(f"❌ YouTube requests cost {self.manager.quarters_per_youtube_request} quarter. You need {needed} more (you have {quarters}). Playlist requests are FREE!")
             return
 
-        if len(self.manager.current_queue) >= self.manager.max_queue_length:
+        if self.manager.queued_request_count() >= self.manager.max_queue_length:
             await ctx.send("❌ Queue is full! Try again later.")
             return
 
@@ -3236,11 +3316,13 @@ class SongRequestCog(commands.Cog):
         # Add to queue
         queue_item = (song_info, username, datetime.now())
         self.manager.current_queue.append(queue_item)
+        self.manager.reflow_splice()
         
         # Sync to Google Sheets asynchronously (don't block)
         asyncio.create_task(self.manager._async_sync_queue_to_sheets())
         
-        position = len(self.manager.current_queue)
+        position = next((i for i, item in enumerate(self.manager.current_queue, 1) if item is queue_item),
+                        len(self.manager.current_queue))
         await ctx.send(f"🎵 Added YouTube song to queue (Position {position}) [-{self.manager.quarters_per_youtube_request} quarter]")
 
         # Trigger ZAP for song requests (YouTube/paid)

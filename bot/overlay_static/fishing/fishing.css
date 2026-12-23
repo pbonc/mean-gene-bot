@@ -58,64 +58,210 @@ html, body { margin:0; width:100%; height:100%; overflow:hidden; background:tran
 .boat.facing-left { animation-name:bobLeft; }
 .compact .boat { width:104px; height:66px; }
 .afk .boat { width:150px; height:100px; }
-.boat-art { position:absolute; z-index:3; background:var(--boat-color); border:3px solid #40281d; clip-path:polygon(0 0,100% 0,84% 100%,14% 100%); box-shadow:inset 0 -6px #0003; }
-.boat-details { display:none; position:absolute; z-index:4; pointer-events:none; }
-.compact .boat-art { left:18px; top:28px; width:68px; height:18px; }
-.afk .boat-art { left:24px; top:44px; width:102px; height:25px; }
-.boat.tier-1 .boat-art { background:repeating-linear-gradient(90deg,#7a5230 0 12px,#5d3d24 12px 16px); }
-.boat.tier-3 .boat-art { background:var(--boat-color); border-color:#27313a; clip-path:none; border-radius:2px; box-shadow:inset 0 -5px #0004; transform:scaleX(1.38); }
-.boat.tier-3 .boat-art:before { content:""; position:absolute; left:-9px; right:-9px; top:calc(100% - 2px); height:8px; border:2px solid #27313a; border-radius:999px; background:#aeb9c4; }
-.boat.tier-3 .boat-details { display:block; background:var(--boat-color); border:3px solid #27313a; border-radius:2px; box-shadow:inset 0 -4px #0003; }
-.boat.tier-3 .boat-details:before { content:""; position:absolute; width:3px; background:#27313a; box-shadow:var(--barge-post-gap) 0 #27313a; }
-.boat.tier-3 .boat-details:after { content:none; }
-.boat.tier-4 .boat-art { background:var(--boat-color); border-color:#243242; clip-path:polygon(0 0,100% 0,88% 72%,68% 100%,12% 100%,0 38%); box-shadow:inset 0 -8px #0004; transform:scale(1.58,1.34); }
-.boat.tier-4 .boat-details { display:block; background:#f8fafc; border:3px solid #243242; border-radius:14px 5px 2px 2px; box-shadow:inset 0 -5px #cbd5e1; }
-.boat.tier-4 .boat-details:before { content:""; position:absolute; background:repeating-linear-gradient(90deg,#17324b 0 11px,#dbeafe 11px 15px); border:2px solid #243242; border-radius:3px; }
-.boat.tier-4 .boat-details:after { content:""; position:absolute; width:3px; background:#243242; box-shadow:8px 0 0 -1px #f8fafc; }
-.compact .boat.tier-3 .boat-details { left:25px; top:-14px; width:54px; height:10px; --barge-post-gap:46px; }
-.compact .boat.tier-3 .boat-details:before { left:2px; top:8px; height:34px; }
-.afk .boat.tier-3 .boat-details { left:36px; top:-18px; width:78px; height:14px; --barge-post-gap:67px; }
-.afk .boat.tier-3 .boat-details:before { left:3px; top:11px; height:51px; }
-.compact .boat.tier-4 .boat-details { left:30px; top:17px; width:54px; height:19px; }
-.compact .boat.tier-4 .boat-details:before { left:8px; top:4px; width:34px; height:8px; }
-.compact .boat.tier-4 .boat-details:after { left:30px; bottom:16px; height:18px; }
-.afk .boat.tier-4 .boat-details { left:42px; top:23px; width:78px; height:29px; }
-.afk .boat.tier-4 .boat-details:before { left:12px; top:6px; width:49px; height:12px; }
-.afk .boat.tier-4 .boat-details:after { left:44px; bottom:25px; height:29px; }
-.person { position:absolute; z-index:2; background:var(--shirt-color); border:2px solid #131b38; }
-.compact .person { left:47px; top:15px; width:12px; height:18px; }
-.afk .person { left:68px; top:26px; width:18px; height:28px; }
-.person:before { content:""; position:absolute; background:#e6b78c; border:2px solid #5a3f2d; width:80%; aspect-ratio:1; left:0; top:-85%; }
-.rod { position:absolute; z-index:5; background:#2c2017; height:2px; transform:rotate(-20deg); transform-origin:left; }
-.compact .rod { width:39px; top:20px; left:57px; }
-.afk .rod { width:58px; top:34px; left:82px; }
-.fishing-line { position:absolute; z-index:5; width:1px; height:0; opacity:0; background:#e9f6ffdd; transform-origin:top; }
-.fishing-line:after { content:""; position:absolute; left:-3px; bottom:-5px; width:7px; height:7px; border-radius:50%; background:linear-gradient(#ef4444 0 45%,#f8fafc 46%); }
-.compact .fishing-line { left:94px; top:8px; }
-.afk .fishing-line { left:138px; top:17px; }
-.compact .boat.tier-4 .person { left:14px; top:15px; }
-.afk .boat.tier-4 .person { left:20px; top:26px; }
-.compact .boat.tier-4 .rod { left:20px; top:20px; transform:rotate(200deg); }
-.afk .boat.tier-4 .rod { left:29px; top:34px; transform:rotate(200deg); }
-.compact .boat.tier-4 .fishing-line { left:-13px; top:9px; }
-.afk .boat.tier-4 .fishing-line { left:-20px; top:17px; }
-.compact .boat.line-active .fishing-line { animation:compactLine 1.25s ease-in-out; }
-.afk .boat.line-active .fishing-line { animation:afkLine 1.45s ease-in-out; }
-.boat.moving .rod { transform:rotate(18deg); }
-.boat.fishing .rod { animation:cast .65s ease-in-out 2; }
-.boat.tier-4.fishing .rod { animation:yachtCast .65s ease-in-out 2; }
+
+/* Shared boat artwork from fishing_boats_codex_replacement.css.
+   Sheriff lettering uses the dedicated label to preserve Tier 6 motors. */
+.boat-model{--c:var(--boat-color,#2677a9);--shirt:var(--shirt-color,#e84637);--ink:#172632;position:absolute;inset:0;width:104px;height:66px;z-index:2}
+.boat-art,.boat-details,.boat-gear,.person,.rod,.fishing-line,.boat-siren{position:absolute}
+.boat-art:before,.boat-art:after,.boat-details:before,.boat-details:after,.boat-gear:before,.boat-gear:after,.person:before,.person:after{content:"";position:absolute}
+
+/* Fisherman: stern-left, body/head turned left; rod exits over open water */
+.person{z-index:15;left:22px;top:29px;width:7px;height:12px;background:var(--shirt);border:1.5px solid var(--ink);border-radius:1px;transform:skewX(5deg)}
+.person:before{left:-3px;top:-7px;width:7px;height:7px;background:#dfa87d;border:1.5px solid var(--ink);border-radius:50%}
+.person:after{left:-5px;top:-9px;width:9px;height:3px;background:#263846;border:1px solid var(--ink);border-radius:50%;transform:rotate(-7deg)}
+.rod{z-index:16;left:23px;top:32px;width:29px;height:2px;background:#33261c;border-radius:2px;transform:rotate(202deg);transform-origin:left center}
+.fishing-line{z-index:14;left:-3px;top:18px;width:1px;height:29px;background:#efffffaa;transform:rotate(-5deg);transform-origin:top}
+.fishing-line:after{content:"";position:absolute;left:-1px;bottom:-2px;width:3px;height:3px;border-radius:50%;background:#f5f8fa}
+
+/* T1 — rough timber raft: flat, lashed, no conventional hull */
+.boat.tier-1 .boat-model .boat-art{z-index:4;left:25px;top:43px;width:67px;height:10px;background:repeating-linear-gradient(90deg,#925c30 0 7px,#51331d 7px 9px);border:2px solid #3b281b;box-shadow:0 4px #4a301d}
+.boat.tier-1 .boat-model .boat-art:before{left:-3px;top:1px;width:69px;height:2px;background:#d19a59;box-shadow:0 6px #d19a59}
+.boat.tier-1 .boat-model .boat-details{z-index:7;left:70px;top:35px;width:12px;height:9px;background:#98602e;border:2px solid #3b281b}
+
+/* T2 — jon boat: square stern, shallow aluminum hull, single motor */
+.boat.tier-2 .boat-model .boat-art{z-index:4;left:18px;top:41px;width:75px;height:15px;background:linear-gradient(#c8d6b9 0 17%,var(--c) 18% 72%,#355435 73%);border:2px solid var(--ink);clip-path:polygon(0 2%,100% 11%,89% 100%,12% 100%)}
+.boat.tier-2 .boat-model .boat-details{z-index:7;left:51px;top:36px;width:17px;height:6px;background:#ddd6b9;border:2px solid var(--ink)}
+.boat.tier-2 .boat-model .boat-gear{z-index:9;left:89px;top:34px;width:9px;height:21px;background:#28343c;border:2px solid #111;border-radius:2px}
+.boat.tier-2 .boat-model .boat-gear:after{left:2px;top:17px;width:9px;height:2px;background:#111;transform:rotate(20deg)}
+
+/* T3 — pontoon: broad deck, twin pontoon tube, full canopy */
+.boat.tier-3 .boat-model .boat-art{z-index:4;left:16px;top:43px;width:82px;height:12px;background:linear-gradient(#eee4c8 0 34%,var(--c) 35%);border:2px solid var(--ink)}
+.boat.tier-3 .boat-model .boat-art:before{left:-2px;top:10px;width:81px;height:6px;background:#adb9bf;border:2px solid var(--ink);border-radius:999px}
+.boat.tier-3 .boat-model .boat-details{z-index:7;left:34px;top:28px;width:51px;height:17px;background:linear-gradient(90deg,#eee4c8 0 19%,var(--c) 20% 27%,#eee4c8 28% 72%,var(--c) 73% 80%,#eee4c8 81%);border:2px solid var(--ink);border-top:3px solid var(--c)}
+.boat.tier-3 .boat-model .boat-gear{z-index:9;left:34px;top:17px;width:51px;height:3px;background:var(--ink)}
+.boat.tier-3 .boat-model .boat-gear:before,.boat.tier-3 .boat-model .boat-gear:after{top:0;width:2px;height:13px;background:var(--ink)}
+.boat.tier-3 .boat-model .boat-gear:before{left:3px}.boat.tier-3 .boat-model .boat-gear:after{right:3px}
+
+/* T4 — YACHT: swept bow, long low cabin, raked windshield, radar arch */
+.boat.tier-4 .boat-model .boat-art{z-index:4;left:14px;top:40px;width:86px;height:19px;background:linear-gradient(#faf8ec 0 31%,var(--c) 32% 80%,#154e76 81%);border:2px solid var(--ink);clip-path:polygon(0 8%,100% 0,90% 76%,73% 100%,13% 100%,3% 61%)}
+.boat.tier-4 .boat-model .boat-details{z-index:7;left:44px;top:29px;width:44px;height:14px;background:#f4f1e4;border:2px solid var(--ink);clip-path:polygon(21% 0,76% 0,100% 100%,0 100%)}
+.boat.tier-4 .boat-model .boat-details:before{left:8px;top:3px;width:27px;height:5px;background:linear-gradient(102deg,#20465d 0 44%,#8ac7dc 45% 51%,#20465d 52%);border:1px solid var(--ink)}
+.boat.tier-4 .boat-model .boat-gear{z-index:9;left:60px;top:21px;width:18px;height:9px;border:2px solid var(--ink);border-bottom:0;border-radius:8px 8px 0 0}
+.boat.tier-4 .boat-model .boat-gear:before{left:6px;top:-5px;width:2px;height:6px;background:var(--ink)}
+.boat.tier-4 .boat-model .boat-gear:after{left:2px;top:-4px;width:10px;height:3px;background:#eee;border:1px solid var(--ink);border-radius:50%}
+
+/* T5 — BASS BOAT: ultra-low sparkle hull, cockpit hump, giant outboard */
+.boat.tier-5 .boat-model .boat-art{z-index:4;left:14px;top:44px;width:83px;height:13px;background:linear-gradient(#fff 0 14%,var(--c) 15% 52%,#f5f5f5 53% 63%,#8e1721 64%);border:2px solid var(--ink);clip-path:polygon(0 18%,100% 0,91% 82%,72% 100%,9% 88%)}
+.boat.tier-5 .boat-model .boat-art:before{left:7px;top:4px;width:58px;height:2px;background:repeating-linear-gradient(90deg,#fff 0 1px,transparent 1px 4px)}
+.boat.tier-5 .boat-model .boat-details{z-index:7;left:52px;top:36px;width:16px;height:10px;background:#24495e;border:2px solid var(--ink);clip-path:polygon(18% 0,100% 48%,80% 100%,0 100%)}
+.boat.tier-5 .boat-model .boat-gear{z-index:9;left:91px;top:33px;width:11px;height:24px;background:linear-gradient(90deg,#151e24,#3b4850);border:2px solid #111;border-radius:3px}
+.boat.tier-5 .boat-model .boat-gear:after{left:2px;top:20px;width:10px;height:2px;background:#111;transform:rotate(-17deg)}
+.boat.tier-5 .boat-model .person{left:26px}.boat.tier-5 .boat-model .rod{left:27px}
+
+/* T6 — CENTER CONSOLE: open hull + tall skinny T-top + twin motors */
+.boat.tier-6 .boat-model .boat-art{z-index:4;left:15px;top:41px;width:84px;height:18px;background:linear-gradient(#fff 0 27%,var(--c) 28% 80%,#27768b 81%);border:2px solid var(--ink);clip-path:polygon(0 6%,100% 0,91% 79%,76% 100%,10% 100%,3% 59%)}
+.boat.tier-6 .boat-model .boat-details{z-index:7;left:51px;top:32px;width:18px;height:11px;background:#f5f2e5;border:2px solid var(--ink);clip-path:polygon(15% 0,80% 0,100% 100%,0 100%)}
+.boat.tier-6 .boat-model .boat-details:before{left:4px;top:2px;width:8px;height:4px;background:#2b5269;border:1px solid var(--ink)}
+.boat.tier-6 .boat-model .boat-gear{
+  z-index:9;
+  left:40px;
+  top:19px;
+  width:40px;
+  height:3px;
+  background:var(--ink);
+}
+/* T-top supports now physically run from roof down into the console/deck. */
+.boat.tier-6 .boat-model .boat-gear:before,.boat.tier-6 .boat-model .boat-gear:after{
+  top:1px;
+  width:2px;
+  height:24px;
+  background:var(--ink);
+  transform-origin:top center;
+}
+.boat.tier-6 .boat-model .boat-gear:before{left:8px;transform:rotate(5deg)}
+.boat.tier-6 .boat-model .boat-gear:after{right:8px;transform:rotate(-5deg)}
+.boat.tier-6 .boat-model .boat-art:after{right:-4px;top:4px;width:7px;height:14px;background:#26323a;border:1px solid #111;border-radius:2px;box-shadow:7px 1px #26323a}
+
+/* T7 — PILOTHOUSE: intentionally NOT yacht-like.
+   Tall forward wheelhouse, nearly vertical glass, high bow, open aft deck. */
+.boat.tier-7 .boat-model .boat-art{z-index:4;left:14px;top:40px;width:86px;height:20px;background:linear-gradient(#e8e0cb 0 27%,var(--c) 28% 78%,#24465d 79%);border:2px solid var(--ink);clip-path:polygon(0 5%,100% 11%,94% 82%,80% 100%,8% 100%,2% 54%)}
+.boat.tier-7 .boat-model .boat-details{z-index:7;left:59px;top:23px;width:31px;height:20px;background:#e9e2cf;border:2px solid var(--ink);clip-path:polygon(0 0,82% 0,100% 100%,0 100%)}
+.boat.tier-7 .boat-model .boat-details:before{left:3px;top:4px;width:23px;height:7px;background:linear-gradient(90deg,#21495f 0 31%,#a9cfdb 32% 36%,#21495f 37% 67%,#a9cfdb 68% 72%,#21495f 73%);border:1px solid var(--ink)}
+.boat.tier-7 .boat-model .boat-details:after{left:-13px;bottom:-2px;width:13px;height:3px;background:#d9d2bf;border:1px solid var(--ink)}
+.boat.tier-7 .boat-model .boat-gear{z-index:9;left:72px;top:12px;width:2px;height:12px;background:var(--ink);box-shadow:5px 2px var(--ink)}
+.boat.tier-7 .boat-model .boat-gear:before{left:-5px;top:1px;width:12px;height:3px;background:#eee;border:1px solid var(--ink);border-radius:50%}
+.boat.tier-7 .boat-model .person{left:20px}.boat.tier-7 .boat-model .rod{left:21px}
+
+/* T8 — SPORTFISHER: flybridge/tuna tower and giant outriggers */
+.boat.tier-8 .boat-model .boat-art{z-index:4;left:11px;top:42px;width:90px;height:19px;background:linear-gradient(#faf7e9 0 24%,var(--c) 25% 74%,#a69b80 75%);border:2px solid var(--ink);clip-path:polygon(0 6%,100% 16%,89% 80%,72% 100%,8% 92%)}
+.boat.tier-8 .boat-model .boat-details{z-index:7;left:47px;top:30px;width:41px;height:15px;background:#f7f2df;border:2px solid var(--ink);clip-path:polygon(18% 0,80% 0,100% 100%,0 100%)}
+.boat.tier-8 .boat-model .boat-details:before{left:7px;top:3px;width:26px;height:5px;background:repeating-linear-gradient(90deg,#18384f 0 7px,#aacfe0 7px 9px);border:1px solid var(--ink)}
+.boat.tier-8 .boat-model .boat-gear{z-index:9;left:57px;top:12px;width:24px;height:18px;border:solid var(--ink);border-width:2px 2px 0;transform:skewX(-8deg)}
+.boat.tier-8 .boat-model .boat-gear:before,.boat.tier-8 .boat-model .boat-gear:after{top:3px;width:2px;height:32px;background:var(--ink)}
+.boat.tier-8 .boat-model .boat-gear:before{left:-11px;transform:rotate(-31deg)}.boat.tier-8 .boat-model .boat-gear:after{right:-11px;transform:rotate(31deg)}
+.boat.tier-8 .boat-model .person{left:19px}.boat.tier-8 .boat-model .rod{left:20px}
+
+/* T9 — TRAWLER: heavy workboat, wheelhouse, stack and crane */
+.boat.tier-9 .boat-model .boat-art{z-index:4;left:10px;top:41px;width:92px;height:21px;background:linear-gradient(#eee5ce 0 20%,var(--c) 21% 73%,#69231f 74%);border:2px solid var(--ink);clip-path:polygon(0 5%,100% 0,96% 78%,82% 100%,8% 94%)}
+.boat.tier-9 .boat-model .boat-details{z-index:7;left:45px;top:25px;width:37px;height:19px;background:#e9e2cf;border:2px solid var(--ink)}
+.boat.tier-9 .boat-model .boat-details:before{left:4px;top:4px;width:27px;height:6px;background:repeating-linear-gradient(90deg,#20455c 0 6px,#b9d6dc 6px 8px);border:1px solid var(--ink)}
+.boat.tier-9 .boat-model .boat-gear{
+  z-index:9;
+  left:67px;
+  top:12px;
+  width:2px;
+  height:14px;
+  background:var(--ink);
+  box-shadow:-9px 6px 0 2px #91461f; /* exhaust stack */
+}
+/* Commercial fishing boom extending aft/right. */
+.boat.tier-9 .boat-model .boat-gear:before{
+  left:5px;
+  top:12px;
+  width:30px;
+  height:2px;
+  background:var(--ink);
+  transform:rotate(20deg);
+  transform-origin:left center;
+}
+/* Hanging trawl net: cable + tiny crossed mesh bag. */
+.boat.tier-9 .boat-model .boat-gear:after{
+  left:29px;
+  top:22px;
+  width:17px;
+  height:17px;
+  border:1px solid var(--ink);
+  border-top:0;
+  background:
+    repeating-linear-gradient(45deg, transparent 0 3px, #172632 3px 4px),
+    repeating-linear-gradient(-45deg, transparent 0 3px, #172632 3px 4px);
+  clip-path:polygon(0 0,100% 0,72% 100%,28% 100%);
+  transform:rotate(5deg);
+  transform-origin:top center;
+  opacity:.9;
+}
+.boat.tier-9 .boat-model .person{left:18px}.boat.tier-9 .boat-model .rod{left:19px}
+
+/* DeputyDawg777 sheriff cosmetic for EVERY tier.
+   Geometry stays the same; cosmetic only. */
+.boat.sheriff-boat .boat-model .boat-siren{z-index:25;width:12px;height:4px;border:1px solid var(--ink);border-radius:1px;background:linear-gradient(90deg,#ef233c 0 44%,#eee 45% 55%,#2775ff 56%);box-shadow:-2px 0 3px #ef233c,2px 0 3px #2775ff;animation:flash .55s steps(1,end) infinite}
+.boat.sheriff-boat .boat-model .boat-sheriff-label{position:absolute;z-index:22;color:#fff;background:#14212acc;border:0;padding:1px;font:900 5px/1 Arial,sans-serif;letter-spacing:0;text-shadow:1px 1px #111;white-space:nowrap}
+.boat.sheriff-boat.tier-1 .boat-model .boat-siren{left:70px;top:31px}.boat.sheriff-boat.tier-1 .boat-model .boat-sheriff-label{left:48px;top:49px}
+.boat.sheriff-boat.tier-2 .boat-model .boat-siren{left:58px;top:31px}.boat.sheriff-boat.tier-2 .boat-model .boat-sheriff-label{left:44px;top:49px}
+.boat.sheriff-boat.tier-3 .boat-model .boat-siren{left:55px;top:13px}.boat.sheriff-boat.tier-3 .boat-model .boat-sheriff-label{left:43px;top:50px}
+.boat.sheriff-boat.tier-4 .boat-model .boat-siren{left:63px;top:16px}.boat.sheriff-boat.tier-4 .boat-model .boat-sheriff-label{left:44px;top:49px}
+.boat.sheriff-boat.tier-5 .boat-model .boat-siren{left:58px;top:31px}.boat.sheriff-boat.tier-5 .boat-model .boat-sheriff-label{left:43px;top:51px}
+.boat.sheriff-boat.tier-6 .boat-model .boat-siren{left:54px;top:15px}.boat.sheriff-boat.tier-6 .boat-model .boat-sheriff-label{left:45px;top:50px}
+.boat.sheriff-boat.tier-7 .boat-model .boat-siren{left:68px;top:18px}.boat.sheriff-boat.tier-7 .boat-model .boat-sheriff-label{left:43px;top:50px}
+.boat.sheriff-boat.tier-8 .boat-model .boat-siren{left:64px;top:8px}.boat.sheriff-boat.tier-8 .boat-model .boat-sheriff-label{left:42px;top:51px}
+.boat.sheriff-boat.tier-9 .boat-model .boat-siren{left:61px;top:19px}.boat.sheriff-boat.tier-9 .boat-model .boat-sheriff-label{left:39px;top:51px}
+@keyframes flash{0%,49%{filter:drop-shadow(-2px 0 2px #f22)}50%,100%{filter:drop-shadow(2px 0 2px #27f)}}
+
+/* ---------- PRODUCTION SIZE / STATE ADAPTERS ---------- */
+
+.compact .boat-model {
+  width:104px;
+  height:66px;
+  transform-origin:0 0;
+}
+
+.afk .boat-model {
+  width:104px;
+  height:66px;
+  transform:scale(1.4423077,1.5151515);
+  transform-origin:0 0;
+}
+
+/* Hide sheriff cosmetics unless explicitly selected. */
+.boat-siren,
+.boat-sheriff-label {
+  display:none;
+}
+
+.boat.sheriff-boat .boat-siren,
+.boat.sheriff-boat .boat-sheriff-label {
+  display:block;
+}
+
+/* Preserve the left/outward casting direction in gameplay states. */
+.boat.moving .boat-model .rod {
+  transform:rotate(190deg);
+}
+
+.boat.fishing .boat-model .rod {
+  animation:boatCastLeft .65s ease-in-out 2;
+}
+
+@keyframes boatCastLeft {
+  0%,100% { transform:rotate(202deg); }
+  50%     { transform:rotate(225deg); }
+}
+
+/* The line remains outside the left side of the boat. */
+.compact .boat.line-active .boat-model .fishing-line,
+.afk .boat.line-active .boat-model .fishing-line {
+  animation:boatLineLeft 1.25s ease-in-out;
+}
+
+@keyframes boatLineLeft {
+  0%   { height:0;    opacity:0; transform:rotate(-18deg); }
+  22%  { height:42px; opacity:1; transform:rotate(7deg); }
+  68%  { height:35px; opacity:1; transform:rotate(-4deg); }
+  100% { height:0;    opacity:0; transform:rotate(-16deg); }
+}
+
 .boat.sunk { animation:sink .9s forwards!important; }
 
-/* =========================================================
-   DEPUTYDAWG777 — ONE-OFF TIER-4 SHERIFF YACHT
-   Cosmetic only. The normal Tier-4 yacht remains unchanged.
-   ========================================================= */
-.boat.tier-4.sheriff-yacht:after { content:"SHERIFF"; position:absolute; z-index:60; font-weight:900; letter-spacing:.7px; color:#f8fafc; text-shadow:1px 1px 0 #17202b,-1px 1px 0 #17202b,1px -1px 0 #17202b,-1px -1px 0 #17202b; pointer-events:none; }
-.boat.tier-4.sheriff-yacht:before { content:""; position:absolute; z-index:70; background:linear-gradient(90deg,#ef233c 0 43%,#e5e7eb 43% 57%,#2775ff 57% 100%); border:2px solid #202a36; border-radius:3px; animation:sheriffLightbar .55s steps(1,end) infinite; pointer-events:none; }
-.compact .boat.tier-4.sheriff-yacht:before { left:51px; top:8px; width:24px; height:7px; }
-.compact .boat.tier-4.sheriff-yacht:after { left:43px; top:39px; font-size:8px; transform:rotate(1deg); }
-.afk .boat.tier-4.sheriff-yacht:before { left:74px; top:8px; width:36px; height:10px; }
-.afk .boat.tier-4.sheriff-yacht:after { left:63px; top:67px; font-size:13px; transform:rotate(1deg); }
 .gps-pin { position:absolute; z-index:1200; min-width:220px; transform:translate(-50%,-100%); padding:10px 16px; border:3px solid #ffe66d; border-radius:12px; background:#07111aee; color:#fff; font-size:28px; font-weight:900; text-align:center; text-shadow:2px 2px #000; box-shadow:0 0 22px #ffe66daa; animation:gpsPulse .7s ease-in-out infinite alternate; pointer-events:none; }
 .gps-pin:after { content:"▼"; position:absolute; left:50%; bottom:-31px; transform:translateX(-50%); color:#ffe66d; font-size:34px; text-shadow:2px 2px #000; }
 .compact .gps-pin { min-width:150px; padding:6px 10px; font-size:20px; }
@@ -160,11 +306,6 @@ html, body { margin:0; width:100%; height:100%; overflow:hidden; background:tran
 @keyframes water { to { transform:translateX(80px); } }
 @keyframes bob { 50% { transform:translateY(3px) rotate(.5deg); } }
 @keyframes bobLeft { 0%,100% { transform:scaleX(-1) translateY(0) rotate(-.4deg); } 50% { transform:scaleX(-1) translateY(3px) rotate(.5deg); } }
-@keyframes cast { 50% { transform:rotate(-42deg); } }
-@keyframes yachtCast { 0%,100% { transform:rotate(200deg); } 50% { transform:rotate(225deg); } }
-@keyframes sheriffLightbar { 0%,49% { filter:drop-shadow(-5px 0 4px #ff173d); box-shadow:-9px 0 13px rgba(255,23,61,.95),5px 0 7px rgba(39,117,255,.15); } 50%,100% { filter:drop-shadow(5px 0 4px #1681ff); box-shadow:-5px 0 7px rgba(255,23,61,.15),9px 0 13px rgba(22,129,255,.95); } }
-@keyframes compactLine { 0% { height:0; opacity:0; transform:rotate(-18deg); } 22% { height:42px; opacity:1; transform:rotate(7deg); } 68% { height:35px; opacity:1; transform:rotate(-4deg); } 100% { height:0; opacity:0; transform:rotate(-16deg); } }
-@keyframes afkLine { 0% { height:0; opacity:0; transform:rotate(-18deg); } 22% { height:72px; opacity:1; transform:rotate(8deg); } 68% { height:62px; opacity:1; transform:rotate(-5deg); } 100% { height:0; opacity:0; transform:rotate(-16deg); } }
 @keyframes sink { to { transform:translateY(45px) rotate(28deg) scale(.55); opacity:0; } }
 @keyframes celebrate { 20% { transform:translateY(-35px) scale(1.2); } 80% { opacity:1; } to { transform:translateY(-10px); opacity:0; } }
 @keyframes burst { from { transform:scale(.2); opacity:1; } to { transform:scale(2); opacity:0; } }

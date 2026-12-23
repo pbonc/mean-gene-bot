@@ -8,8 +8,8 @@ from twitchio.ext import commands
 
 from bot.commands.tts_cog import _speak_text_with_voice
 from bot.gamewatch import (
-    football_updates, format_listing, format_update, is_watchable, mlb_updates,
-    should_announce,
+    football_score_play_pending, football_updates, format_listing, format_update, is_watchable, mlb_updates,
+    should_announce, should_announce_nba_tts,
 )
 from bot.sports_api import SportsAPIManager
 
@@ -100,9 +100,11 @@ class GameWatchCog(commands.Cog):
             return
         if selected["sport"] == "MLB" and selected.get("state") == "in":
             selected = await self.sports.enrich_gamewatch_mlb(selected)
+        now = time.monotonic()
         self.watches[selected["id"]] = {
             "game": selected, "channel": ctx.channel, "tts": tts_enabled,
-            "last": dict(selected), "last_at": time.monotonic(), "number": number,
+            "last": dict(selected), "last_at": now, "number": number,
+            "last_tts": dict(selected), "last_tts_at": now,
         }
         if not self.poll_task or self.poll_task.done():
             self.poll_task = self.bot.loop.create_task(self._poll())
@@ -157,6 +159,12 @@ class GameWatchCog(commands.Cog):
                             LOGGER.warning("NFL scoring-play enrichment failed; using score-only update", exc_info=True)
                             current = {**current, "scoring_plays": []}
                     elapsed = time.monotonic() - watch["last_at"]
+                    if (current["sport"] == "NFL" and football_score_play_pending(watch["last"], current)
+                            and not current.get("completed") and watch.get("nfl_waits", 0) < 2):
+                        # ESPN's play feed usually trails the scoreboard; wait a poll or two for real text.
+                        watch["nfl_waits"] = watch.get("nfl_waits", 0) + 1
+                        continue
+                    watch["nfl_waits"] = 0
                     if current["sport"] == "MLB":
                         messages = mlb_updates(watch["last"], current)
                     elif current["sport"] == "NFL":
@@ -167,8 +175,15 @@ class GameWatchCog(commands.Cog):
                         messages = []
                     for message in messages:
                         await watch["channel"].send(message)
-                        if watch["tts"]:
+                        if watch["tts"] and current["sport"] != "NBA":
                             await _speak_text_with_voice(message, None)
+                    if watch["tts"] and current["sport"] == "NBA" and should_announce_nba_tts(
+                        watch["last_tts"], current, time.monotonic() - watch["last_tts_at"]
+                    ):
+                        accepted, _, _ = await _speak_text_with_voice(format_update(current), None)
+                        if accepted:
+                            watch["last_tts"] = dict(current)
+                            watch["last_tts_at"] = time.monotonic()
                     watch["game"] = current
                     if messages:
                         watch["last_at"] = time.monotonic()

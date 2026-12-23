@@ -50,7 +50,7 @@ class FishingServiceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unlocks at 3,000"):
                 await self.service.set_bait("42", "Nate", "2")
             with self.assertRaisesRegex(ValueError, "Unknown species"):
-                await self.service.set_bait("42", "Nate", "10")
+                await self.service.set_bait("42", "Nate", "15")
         asyncio.run(scenario())
 
     def test_fish_award_points_not_gold_and_unlock_event_only_on_crossing(self):
@@ -85,13 +85,13 @@ class FishingServiceTests(unittest.TestCase):
 
     def test_balancing_tables_match_long_term_thresholds(self):
         from bot.fishing.config import BAITS, BAIT_CATCH_WEIGHTS, BOATS, GUN_CACHE_CHANCE, TREASURE_CHANCE
-        self.assertEqual([bait["unlock"] for bait in BAITS], [0, 3000, 7000, 15000, 25000, 40000, 60000, 85000, 120000])
-        self.assertEqual([boat["unlock"] for boat in BOATS], [0, 150, 500, 1250])
+        self.assertEqual([bait["unlock"] for bait in BAITS[:9]], [0, 3000, 7000, 15000, 25000, 40000, 60000, 85000, 120000])
+        self.assertEqual([boat["unlock"] for boat in BOATS[:4]], [0, 150, 500, 1250])
         for bait in BAITS:
             weights = BAIT_CATCH_WEIGHTS[bait["id"]]
-            self.assertEqual(weights[bait["target"]], 98)
+            self.assertEqual(weights[bait["target"]], 98.4 * .97)
             off_target = sum(weight for species, weight in weights.items() if species != bait["target"])
-            self.assertAlmostEqual(off_target, .40)
+            self.assertAlmostEqual(off_target, 98.4 * .03)
         self.assertAlmostEqual(TREASURE_CHANCE, 1 / 100)
         self.assertAlmostEqual(GUN_CACHE_CHANCE, 1 / 300)
 
@@ -532,6 +532,11 @@ class FishingRendererContractTests(unittest.TestCase):
         self.assertIn("animateFishingLine", renderer)
         self.assertIn("fishing-line", css)
         self.assertIn("boat-details", renderer)
+        self.assertIn("boat-model", renderer)
+        self.assertIn("boat-gear", renderer)
+        self.assertIn("boat-siren", renderer)
+        self.assertIn("boat-sheriff-label", renderer)
+        self.assertIn(".afk .boat-model{transform:scale(1.4423077,1.5151515)", css)
         self.assertIn(".boat.tier-3 .boat-details", css)
         self.assertIn(".boat.tier-4 .boat-details", css)
         self.assertIn(".boat.tier-3 .boat-art { background:var(--boat-color)", css)
@@ -543,13 +548,14 @@ class FishingRendererContractTests(unittest.TestCase):
         self.assertIn(".boat.tier-4.fishing .rod", css)
         self.assertIn("@keyframes yachtCast", css)
         self.assertIn('String(a.display_name??"").trim().toLowerCase()', renderer)
-        self.assertIn('normalizedUsername==="deputydawg777"&&Number(a.boat_tier)===4', renderer)
-        self.assertIn('el.classList.toggle("sheriff-yacht",isSheriffYacht)', renderer)
+        self.assertIn('a.sheriff_cosmetic??(normalizedUsername==="deputydawg777")', renderer)
+        self.assertIn('el.classList.toggle("sheriff-yacht",Boolean(sheriff)&&tier===4)', renderer)
         self.assertIn(".compact .boat.tier-4.sheriff-yacht:before", css)
         self.assertIn(".compact .boat.tier-4.sheriff-yacht:after", css)
         self.assertIn(".afk .boat.tier-4.sheriff-yacht:before", css)
         self.assertIn(".afk .boat.tier-4.sheriff-yacht:after", css)
         self.assertIn("@keyframes sheriffLightbar", css)
+        self.assertIn(".boat.sheriff-boat .boat-sheriff-label", css)
         self.assertIn("pathHitsIsland", renderer)
         self.assertIn("moveBoatTo", renderer)
         self.assertIn("centralIsland", renderer)
@@ -558,7 +564,7 @@ class FishingRendererContractTests(unittest.TestCase):
         self.assertIn("#2876a8 31% 100%", css)
         self.assertNotIn("filter:brightness", css)
         self.assertIn("Type !fish join to launch your boat.", renderer)
-        self.assertIn("Treasure Gold upgrades boats automatically.", renderer)
+        self.assertIn("Lifetime Gold unlocks boats; select with !fish boat.", renderer)
         self.assertIn("!fish boatcolor #RRGGBB", renderer)
         self.assertIn("Improved catch rates:", renderer)
         self.assertIn('label.style.display=msg.enabled===false?"none":""', renderer)

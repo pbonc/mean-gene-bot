@@ -117,6 +117,7 @@ def check_composition():
     # its existing state I/O, workers and backend initialization.
     with patch.object(song.SimpleSongManager, "load_quarters", return_value={}), \
             patch.object(song.SimpleSongManager, "load_playlist_cache", return_value=[]), \
+            patch.object(song.Splice, "_load"), \
             patch.object(song.SimpleSongManager, "_load_autoplay_state"), \
             patch.object(song.SimpleSongManager, "_log_cache_status"), \
             patch.object(song.DownloadQueue, "start_worker"), \

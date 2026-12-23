@@ -1,0 +1,179 @@
+/*
+ * TEMPORARY REFERENCE — Fishing game boat CSS
+ * Source: bot/overlay_static/fishing/fishing.css
+ * Captures shared boat/angler/rod styles, tiers 1-9, state animations,
+ * and both DeputyDawg777 sheriff cosmetics (Tier-4 yacht + other hulls).
+ *
+ * Expected boat markup:
+ * <div class="boat tier-N [sheriff-boat] [sheriff-yacht]">
+ *   <div class="boat-art"></div><div class="boat-details"></div>
+ *   <div class="person"></div><div class="rod"></div>
+ *   <div class="fishing-line"></div>
+ * </div>
+ */
+
+.boat { position:absolute; transform-origin:center bottom; transition:left 3.2s ease,top 3.2s ease; animation:bob 2.3s ease-in-out infinite; }
+.afk .boat { transition-duration:5.5s; }
+.afk .boat.routing { transition-duration:2s; }
+.boat.facing-left { animation-name:bobLeft; }
+.compact .boat { width:104px; height:66px; }
+.afk .boat { width:150px; height:100px; }
+.boat-art { position:absolute; z-index:3; background:var(--boat-color); border:3px solid #40281d; clip-path:polygon(0 0,100% 0,84% 100%,14% 100%); box-shadow:inset 0 -6px #0003; }
+.boat-details { display:none; position:absolute; z-index:4; pointer-events:none; }
+.compact .boat-art { left:18px; top:28px; width:68px; height:18px; }
+.afk .boat-art { left:24px; top:44px; width:102px; height:25px; }
+.boat.tier-1 .boat-art { background:repeating-linear-gradient(90deg,#7a5230 0 12px,#5d3d24 12px 16px); }
+.boat.tier-3 .boat-art { background:var(--boat-color); border-color:#27313a; clip-path:none; border-radius:2px; box-shadow:inset 0 -5px #0004; transform:scaleX(1.38); }
+.boat.tier-3 .boat-art:before { content:""; position:absolute; left:-9px; right:-9px; top:calc(100% - 2px); height:8px; border:2px solid #27313a; border-radius:999px; background:#aeb9c4; }
+.boat.tier-3 .boat-details { display:block; background:var(--boat-color); border:3px solid #27313a; border-radius:2px; box-shadow:inset 0 -4px #0003; }
+.boat.tier-3 .boat-details:before { content:""; position:absolute; width:3px; background:#27313a; box-shadow:var(--barge-post-gap) 0 #27313a; }
+.boat.tier-3 .boat-details:after { content:none; }
+.boat.tier-4 .boat-art { background:var(--boat-color); border-color:#243242; clip-path:polygon(0 0,100% 0,88% 72%,68% 100%,12% 100%,0 38%); box-shadow:inset 0 -8px #0004; transform:scale(1.58,1.34); }
+.boat.tier-4 .boat-details { display:block; background:#f8fafc; border:3px solid #243242; border-radius:14px 5px 2px 2px; box-shadow:inset 0 -5px #cbd5e1; }
+.boat.tier-4 .boat-details:before { content:""; position:absolute; background:repeating-linear-gradient(90deg,#17324b 0 11px,#dbeafe 11px 15px); border:2px solid #243242; border-radius:3px; }
+.boat.tier-4 .boat-details:after { content:""; position:absolute; width:3px; background:#243242; box-shadow:8px 0 0 -1px #f8fafc; }
+.compact .boat.tier-3 .boat-details { left:25px; top:-14px; width:54px; height:10px; --barge-post-gap:46px; }
+.compact .boat.tier-3 .boat-details:before { left:2px; top:8px; height:34px; }
+.afk .boat.tier-3 .boat-details { left:36px; top:-18px; width:78px; height:14px; --barge-post-gap:67px; }
+.afk .boat.tier-3 .boat-details:before { left:3px; top:11px; height:51px; }
+.compact .boat.tier-4 .boat-details { left:30px; top:17px; width:54px; height:19px; }
+.compact .boat.tier-4 .boat-details:before { left:8px; top:4px; width:34px; height:8px; }
+.compact .boat.tier-4 .boat-details:after { left:30px; bottom:16px; height:18px; }
+.afk .boat.tier-4 .boat-details { left:42px; top:23px; width:78px; height:29px; }
+.afk .boat.tier-4 .boat-details:before { left:12px; top:6px; width:49px; height:12px; }
+.afk .boat.tier-4 .boat-details:after { left:44px; bottom:25px; height:29px; }
+.person { position:absolute; z-index:2; background:var(--shirt-color); border:2px solid #131b38; }
+.compact .person { left:47px; top:15px; width:12px; height:18px; }
+.afk .person { left:68px; top:26px; width:18px; height:28px; }
+.person:before { content:""; position:absolute; background:#e6b78c; border:2px solid #5a3f2d; width:80%; aspect-ratio:1; left:0; top:-85%; }
+.rod { position:absolute; z-index:5; background:#2c2017; height:2px; transform:rotate(-20deg); transform-origin:left; }
+.compact .rod { width:39px; top:20px; left:57px; }
+.afk .rod { width:58px; top:34px; left:82px; }
+.fishing-line { position:absolute; z-index:5; width:1px; height:0; opacity:0; background:#e9f6ffdd; transform-origin:top; }
+.fishing-line:after { content:""; position:absolute; left:-3px; bottom:-5px; width:7px; height:7px; border-radius:50%; background:linear-gradient(#ef4444 0 45%,#f8fafc 46%); }
+.compact .fishing-line { left:94px; top:8px; }
+.afk .fishing-line { left:138px; top:17px; }
+.compact .boat.tier-4 .person { left:14px; top:15px; }
+.afk .boat.tier-4 .person { left:20px; top:26px; }
+.compact .boat.tier-4 .rod { left:20px; top:20px; transform:rotate(200deg); }
+.afk .boat.tier-4 .rod { left:29px; top:34px; transform:rotate(200deg); }
+.compact .boat.tier-4 .fishing-line { left:-13px; top:9px; }
+.afk .boat.tier-4 .fishing-line { left:-20px; top:17px; }
+.compact .boat.line-active .fishing-line { animation:compactLine 1.25s ease-in-out; }
+.afk .boat.line-active .fishing-line { animation:afkLine 1.45s ease-in-out; }
+.boat.moving .rod { transform:rotate(18deg); }
+.boat.fishing .rod { animation:cast .65s ease-in-out 2; }
+.boat.tier-4.fishing .rod { animation:yachtCast .65s ease-in-out 2; }
+.boat.sunk { animation:sink .9s forwards!important; }
+
+/* =========================================================
+   DEPUTYDAWG777 â€” ONE-OFF TIER-4 SHERIFF YACHT
+   Cosmetic only. The normal Tier-4 yacht remains unchanged.
+   ========================================================= */
+.boat.tier-4.sheriff-yacht:after { content:"SHERIFF"; position:absolute; z-index:60; font-weight:900; letter-spacing:.7px; color:#f8fafc; text-shadow:1px 1px 0 #17202b,-1px 1px 0 #17202b,1px -1px 0 #17202b,-1px -1px 0 #17202b; pointer-events:none; }
+.boat.tier-4.sheriff-yacht:before { content:""; position:absolute; z-index:70; background:linear-gradient(90deg,#ef233c 0 43%,#e5e7eb 43% 57%,#2775ff 57% 100%); border:2px solid #202a36; border-radius:3px; animation:sheriffLightbar .55s steps(1,end) infinite; pointer-events:none; }
+.compact .boat.tier-4.sheriff-yacht:before { left:51px; top:8px; width:24px; height:7px; }
+.compact .boat.tier-4.sheriff-yacht:after { left:43px; top:39px; font-size:8px; transform:rotate(1deg); }
+.afk .boat.tier-4.sheriff-yacht:before { left:74px; top:8px; width:36px; height:10px; }
+.afk .boat.tier-4.sheriff-yacht:after { left:63px; top:67px; font-size:13px; transform:rotate(1deg); }
+
+@keyframes bob { 50% { transform:translateY(3px) rotate(.5deg); } }
+@keyframes bobLeft { 0%,100% { transform:scaleX(-1) translateY(0) rotate(-.4deg); } 50% { transform:scaleX(-1) translateY(3px) rotate(.5deg); } }
+@keyframes cast { 50% { transform:rotate(-42deg); } }
+@keyframes yachtCast { 0%,100% { transform:rotate(200deg); } 50% { transform:rotate(225deg); } }
+@keyframes sheriffLightbar { 0%,49% { filter:drop-shadow(-5px 0 4px #ff173d); box-shadow:-9px 0 13px rgba(255,23,61,.95),5px 0 7px rgba(39,117,255,.15); } 50%,100% { filter:drop-shadow(5px 0 4px #1681ff); box-shadow:-5px 0 7px rgba(255,23,61,.15),9px 0 13px rgba(22,129,255,.95); } }
+@keyframes compactLine { 0% { height:0; opacity:0; transform:rotate(-18deg); } 22% { height:42px; opacity:1; transform:rotate(7deg); } 68% { height:35px; opacity:1; transform:rotate(-4deg); } 100% { height:0; opacity:0; transform:rotate(-16deg); } }
+@keyframes afkLine { 0% { height:0; opacity:0; transform:rotate(-18deg); } 22% { height:72px; opacity:1; transform:rotate(8deg); } 68% { height:62px; opacity:1; transform:rotate(-5deg); } 100% { height:0; opacity:0; transform:rotate(-16deg); } }
+@keyframes sink { to { transform:translateY(45px) rotate(28deg) scale(.55); opacity:0; } }
+
+.boat.tier-6 .boat-art { background:var(--boat-color); border-color:#243242; clip-path:polygon(0 0,100% 0,88% 72%,68% 100%,12% 100%,0 38%); box-shadow:inset 0 -8px #0004; transform:scale(1.58,1.34); }
+.boat.tier-6 .boat-details { display:block; background:#f8fafc; border:3px solid #243242; border-radius:14px 5px 2px 2px; box-shadow:inset 0 -5px #cbd5e1; }
+.boat.tier-6 .boat-details:before { content:""; position:absolute; background:repeating-linear-gradient(90deg,#17324b 0 11px,#dbeafe 11px 15px); border:2px solid #243242; border-radius:3px; }
+.boat.tier-6 .boat-details:after { content:""; position:absolute; width:3px; background:#243242; box-shadow:8px 0 0 -1px #f8fafc; }
+.compact .boat.tier-6 .boat-details { left:30px; top:17px; width:54px; height:19px; }
+.compact .boat.tier-6 .boat-details:before { left:8px; top:4px; width:34px; height:8px; }
+.compact .boat.tier-6 .boat-details:after { left:30px; bottom:16px; height:18px; }
+.afk .boat.tier-6 .boat-details { left:42px; top:23px; width:78px; height:29px; }
+.afk .boat.tier-6 .boat-details:before { left:12px; top:6px; width:49px; height:12px; }
+.afk .boat.tier-6 .boat-details:after { left:44px; bottom:25px; height:29px; }
+.compact .boat.tier-6 .person { left:14px; top:15px; }
+.afk .boat.tier-6 .person { left:20px; top:26px; }
+.compact .boat.tier-6 .rod { left:20px; top:20px; transform:rotate(200deg); }
+.afk .boat.tier-6 .rod { left:29px; top:34px; transform:rotate(200deg); }
+.compact .boat.tier-6 .fishing-line { left:-13px; top:9px; }
+.afk .boat.tier-6 .fishing-line { left:-20px; top:17px; }
+.boat.tier-6.fishing .rod { animation:yachtCast .65s ease-in-out 2; }
+.boat.tier-7 .boat-art { background:var(--boat-color); border-color:#243242; clip-path:polygon(0 0,100% 0,88% 72%,68% 100%,12% 100%,0 38%); box-shadow:inset 0 -8px #0004; transform:scale(1.58,1.34); }
+.boat.tier-7 .boat-details { display:block; background:#f8fafc; border:3px solid #243242; border-radius:14px 5px 2px 2px; box-shadow:inset 0 -5px #cbd5e1; }
+.boat.tier-7 .boat-details:before { content:""; position:absolute; background:repeating-linear-gradient(90deg,#17324b 0 11px,#dbeafe 11px 15px); border:2px solid #243242; border-radius:3px; }
+.boat.tier-7 .boat-details:after { content:""; position:absolute; width:3px; background:#243242; box-shadow:8px 0 0 -1px #f8fafc; }
+.compact .boat.tier-7 .boat-details { left:30px; top:17px; width:54px; height:19px; }
+.compact .boat.tier-7 .boat-details:before { left:8px; top:4px; width:34px; height:8px; }
+.compact .boat.tier-7 .boat-details:after { left:30px; bottom:16px; height:18px; }
+.afk .boat.tier-7 .boat-details { left:42px; top:23px; width:78px; height:29px; }
+.afk .boat.tier-7 .boat-details:before { left:12px; top:6px; width:49px; height:12px; }
+.afk .boat.tier-7 .boat-details:after { left:44px; bottom:25px; height:29px; }
+.compact .boat.tier-7 .person { left:14px; top:15px; }
+.afk .boat.tier-7 .person { left:20px; top:26px; }
+.compact .boat.tier-7 .rod { left:20px; top:20px; transform:rotate(200deg); }
+.afk .boat.tier-7 .rod { left:29px; top:34px; transform:rotate(200deg); }
+.compact .boat.tier-7 .fishing-line { left:-13px; top:9px; }
+.afk .boat.tier-7 .fishing-line { left:-20px; top:17px; }
+.boat.tier-7.fishing .rod { animation:yachtCast .65s ease-in-out 2; }
+.boat.tier-8 .boat-art { background:var(--boat-color); border-color:#243242; clip-path:polygon(0 0,100% 0,88% 72%,68% 100%,12% 100%,0 38%); box-shadow:inset 0 -8px #0004; transform:scale(1.58,1.34); }
+.boat.tier-8 .boat-details { display:block; background:#f8fafc; border:3px solid #243242; border-radius:14px 5px 2px 2px; box-shadow:inset 0 -5px #cbd5e1; }
+.boat.tier-8 .boat-details:before { content:""; position:absolute; background:repeating-linear-gradient(90deg,#17324b 0 11px,#dbeafe 11px 15px); border:2px solid #243242; border-radius:3px; }
+.boat.tier-8 .boat-details:after { content:""; position:absolute; width:3px; background:#243242; box-shadow:8px 0 0 -1px #f8fafc; }
+.compact .boat.tier-8 .boat-details { left:30px; top:17px; width:54px; height:19px; }
+.compact .boat.tier-8 .boat-details:before { left:8px; top:4px; width:34px; height:8px; }
+.compact .boat.tier-8 .boat-details:after { left:30px; bottom:16px; height:18px; }
+.afk .boat.tier-8 .boat-details { left:42px; top:23px; width:78px; height:29px; }
+.afk .boat.tier-8 .boat-details:before { left:12px; top:6px; width:49px; height:12px; }
+.afk .boat.tier-8 .boat-details:after { left:44px; bottom:25px; height:29px; }
+.compact .boat.tier-8 .person { left:14px; top:15px; }
+.afk .boat.tier-8 .person { left:20px; top:26px; }
+.compact .boat.tier-8 .rod { left:20px; top:20px; transform:rotate(200deg); }
+.afk .boat.tier-8 .rod { left:29px; top:34px; transform:rotate(200deg); }
+.compact .boat.tier-8 .fishing-line { left:-13px; top:9px; }
+.afk .boat.tier-8 .fishing-line { left:-20px; top:17px; }
+.boat.tier-8.fishing .rod { animation:yachtCast .65s ease-in-out 2; }
+.boat.tier-9 .boat-art { background:var(--boat-color); border-color:#243242; clip-path:polygon(0 0,100% 0,88% 72%,68% 100%,12% 100%,0 38%); box-shadow:inset 0 -8px #0004; transform:scale(1.58,1.34); }
+.boat.tier-9 .boat-details { display:block; background:#f8fafc; border:3px solid #243242; border-radius:14px 5px 2px 2px; box-shadow:inset 0 -5px #cbd5e1; }
+.boat.tier-9 .boat-details:before { content:""; position:absolute; background:repeating-linear-gradient(90deg,#17324b 0 11px,#dbeafe 11px 15px); border:2px solid #243242; border-radius:3px; }
+.boat.tier-9 .boat-details:after { content:""; position:absolute; width:3px; background:#243242; box-shadow:8px 0 0 -1px #f8fafc; }
+.compact .boat.tier-9 .boat-details { left:30px; top:17px; width:54px; height:19px; }
+.compact .boat.tier-9 .boat-details:before { left:8px; top:4px; width:34px; height:8px; }
+.compact .boat.tier-9 .boat-details:after { left:30px; bottom:16px; height:18px; }
+.afk .boat.tier-9 .boat-details { left:42px; top:23px; width:78px; height:29px; }
+.afk .boat.tier-9 .boat-details:before { left:12px; top:6px; width:49px; height:12px; }
+.afk .boat.tier-9 .boat-details:after { left:44px; bottom:25px; height:29px; }
+.compact .boat.tier-9 .person { left:14px; top:15px; }
+.afk .boat.tier-9 .person { left:20px; top:26px; }
+.compact .boat.tier-9 .rod { left:20px; top:20px; transform:rotate(200deg); }
+.afk .boat.tier-9 .rod { left:29px; top:34px; transform:rotate(200deg); }
+.compact .boat.tier-9 .fishing-line { left:-13px; top:9px; }
+.afk .boat.tier-9 .fishing-line { left:-20px; top:17px; }
+.boat.tier-9.fishing .rod { animation:yachtCast .65s ease-in-out 2; }
+
+.boat.tier-2 .boat-art { border-radius:4px; }
+.boat.tier-5 .boat-art { transform:scaleX(1.25); clip-path:polygon(0 0,100% 0,78% 100%,10% 100%); border-color:#243242; }
+.boat.tier-5 .boat-details { display:block; left:52%; top:26%; width:14px; height:10px; border:2px solid #243242; background:#9cd9ee; transform:skewX(-15deg); }
+.boat.tier-6 .boat-art { transform:scale(1.40,1.20); }
+.boat.tier-6 .boat-details { border-radius:3px; }
+.boat.tier-7 .boat-art { transform:scale(1.50,1.55); border-radius:0; }
+.boat.tier-7 .boat-details { background:#d4d4c5; border-radius:1px; }
+.boat.tier-7 .boat-details:after { width:24px; border-top:3px solid #243242; border-right:3px solid #243242; background:transparent; }
+.boat.tier-8 .boat-art { transform:scale(1.65,1.22); }
+.boat.tier-8 .boat-details { border-radius:8px 2px 0 0; }
+.boat.tier-8 .boat-details:after { width:20px; border:2px solid #243242; background:transparent; }
+.boat.tier-9 .boat-art { transform:scale(1.75,1.40); }
+.boat.tier-9 .boat-details { box-shadow:0 -6px #f8fafc,inset 0 -5px #cbd5e1; }
+
+/* Cosmetic only, independent of the selected hull mechanics. */
+.boat.sheriff-boat:not(.tier-4):after { content:"SHERIFF"; position:absolute; z-index:60; font-weight:900; letter-spacing:.7px; color:#f8fafc; text-shadow:1px 1px 0 #17202b,-1px 1px 0 #17202b,1px -1px 0 #17202b,-1px -1px 0 #17202b; pointer-events:none; }
+.boat.sheriff-boat:not(.tier-4):before { content:""; position:absolute; z-index:70; background:linear-gradient(90deg,#ef233c 0 43%,#e5e7eb 43% 57%,#2775ff 57% 100%); border:2px solid #202a36; border-radius:3px; animation:sheriffLightbar .55s steps(1,end) infinite; pointer-events:none; }
+.compact .boat.sheriff-boat:not(.tier-4):before { left:51px; top:8px; width:24px; height:7px; }
+.compact .boat.sheriff-boat:not(.tier-4):after { left:43px; top:39px; font-size:8px; transform:rotate(1deg); }
+.afk .boat.sheriff-boat:not(.tier-4):before { left:74px; top:8px; width:36px; height:10px; }
+.afk .boat.sheriff-boat:not(.tier-4):after { left:63px; top:67px; font-size:13px; transform:rotate(1deg); }
+

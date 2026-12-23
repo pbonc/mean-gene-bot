@@ -9,7 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from bot.tts_service import DectalkProcessBackend, TokenStore, TtsConfig, TtsService
-from bot.commands.tts_cog import TtsCog
+from bot.commands.tts_cog import TtsCog, _speak_text_with_voice
 
 
 class FakeBackend:
@@ -96,6 +96,25 @@ class TtsServiceTests(unittest.IsolatedAsyncioTestCase):
         ok, _ = self.service.accept("id:1", "mod", "Mod", text, True)
         self.assertTrue(ok); await asyncio.wait_for(self.service.queue.join(), 1)
         self.assertEqual((text, 3), self.backend.calls[0])
+
+    async def test_gamewatch_uses_system_speech_and_normal_tts_keeps_default(self):
+        system_backend = FakeBackend()
+        system_backend.name = "system-speech"
+        with mock.patch("bot.commands.tts_cog.get_tts_service", return_value=self.service), mock.patch(
+            "bot.commands.tts_cog.PyttsxBackend", return_value=system_backend
+        ):
+            result = await _speak_text_with_voice("Game score update")
+        self.assertEqual((True, "system-speech", None), result)
+        self.assertTrue(self.service.accept("id:1", "mod", "Mod", "Viewer TTS", True)[0])
+        await asyncio.wait_for(self.service.queue.join(), 1)
+        self.assertEqual([("Game score update", 3)], system_backend.calls)
+        self.assertEqual([("Viewer TTS", 3)], self.backend.calls)
+
+    async def test_unavailable_override_is_rejected_without_default_playback(self):
+        backend = FakeBackend()
+        backend.available = lambda: False
+        self.assertFalse(self.service.accept("system:gamewatch", "gamewatch", "GameWatch", "Score", True, backend=backend)[0])
+        self.assertTrue(self.service.queue.empty())
 
     async def test_cooldown_and_validation_rejections_do_not_touch_tokens(self):
         self.service.tokens.grant("viewer", 2)

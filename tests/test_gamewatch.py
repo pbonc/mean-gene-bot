@@ -1,8 +1,52 @@
 import unittest
+from unittest.mock import AsyncMock, MagicMock, patch
 from datetime import datetime, timedelta, timezone
 
-from bot.gamewatch import football_updates, format_update, is_watchable, mlb_updates, should_announce
-from bot.sports_api import _mlb_team_has_baserunner
+from bot.gamewatch import football_score_play_pending, football_updates, format_update, is_watchable, mlb_updates, should_announce, should_announce_nba_tts
+from bot.sports_api import SportsAPIManager, _mlb_team_has_baserunner
+
+
+class GameWatchFetchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_queries_individual_days_and_deduplicates_events(self):
+        manager = SportsAPIManager()
+        event = {
+            "id": "123", "date": "2026-09-28T00:00Z",
+            "status": {"type": {"state": "in", "completed": False}},
+            "competitions": [{"competitors": [
+                {"homeAway": "home", "score": "2", "team": {"displayName": "Home"}},
+                {"homeAway": "away", "score": "1", "team": {"displayName": "Away"}},
+            ]}],
+        }
+        session = MagicMock()
+        response = session.get.return_value.__aenter__.return_value
+        response.raise_for_status = MagicMock()
+        response.json = AsyncMock(return_value={"events": [event]})
+        games = await manager._fetch_gamewatch_league(session, "MLB", "https://example.test")
+        dates = [call.kwargs["params"]["dates"] for call in session.get.call_args_list]
+        self.assertEqual(3, len(set(dates)))
+        parsed = [datetime.strptime(date, "%Y%m%d") for date in dates]
+        self.assertEqual(timedelta(days=1), parsed[1] - parsed[0])
+        self.assertEqual(timedelta(days=1), parsed[2] - parsed[1])
+        self.assertEqual(1, len(games))
+        self.assertTrue(is_watchable(games[0]))
+        self.assertEqual(2, games[0]["home_score"])
+
+    async def test_failed_feeds_are_not_reported_as_no_games(self):
+        manager = SportsAPIManager()
+        with patch.object(manager, "_fetch_gamewatch_league", new=AsyncMock(side_effect=RuntimeError("unavailable"))):
+            with self.assertRaisesRegex(RuntimeError, "scoreboards unavailable"):
+                await manager.fetch_gamewatch_games()
+
+    async def test_successful_empty_feeds_return_empty_list(self):
+        manager = SportsAPIManager()
+        with patch.object(manager, "_fetch_gamewatch_league", new=AsyncMock(return_value=[])):
+            self.assertEqual([], await manager.fetch_gamewatch_games())
+
+    async def test_healthy_league_survives_another_leagues_failure(self):
+        manager = SportsAPIManager()
+        live = game("MLB")
+        with patch.object(manager, "_fetch_gamewatch_league", new=AsyncMock(side_effect=[RuntimeError("unavailable"), [], [live], []])):
+            self.assertEqual([live], await manager.fetch_gamewatch_games())
 
 
 def game(sport="NHL", home=0, away=0, period=1, completed=False, state="in"):
@@ -15,6 +59,21 @@ def game(sport="NHL", home=0, away=0, period=1, completed=False, state="in"):
 
 
 class GameWatchPolicyTests(unittest.TestCase):
+    def test_nba_tts_waits_five_minutes_even_for_lead_points_or_period_changes(self):
+        previous = game("NBA", home=20, away=15)
+        for current in (
+            game("NBA", home=20, away=21),
+            game("NBA", home=40, away=30),
+            game("NBA", home=20, away=15, period=2),
+        ):
+            self.assertFalse(should_announce_nba_tts(previous, current, 299))
+            self.assertTrue(should_announce_nba_tts(previous, current, 300))
+
+    def test_nba_tts_final_bypasses_interval_and_unchanged_score_stays_quiet(self):
+        previous = game("NBA", home=20, away=15)
+        self.assertTrue(should_announce_nba_tts(previous, {**previous, "completed": True}, 1))
+        self.assertFalse(should_announce_nba_tts(previous, previous, 600))
+
     def test_game_unlocks_fifteen_minutes_before_start(self):
         now = datetime.now(timezone.utc)
         self.assertTrue(is_watchable({**game(state="pre"), "start_time": now + timedelta(minutes=15)}, now))
@@ -129,9 +188,10 @@ class GameWatchPolicyTests(unittest.TestCase):
             "last_play_text": "S. Ehlinger pass incomplete short middle", "scoring_plays": [],
         }
         self.assertEqual(
-            ["GameWatch NFL: Broncos 19, Vikings 6. Broncos scored 3 points."],
+            ["GameWatch NFL: Broncos 19, Vikings 6. Broncos field goal."],
             football_updates(previous, current),
         )
+        self.assertTrue(football_score_play_pending(previous, current))
 
     def test_football_extra_point_uses_exact_scoring_kick(self):
         previous = {**game("NFL", home=19, away=6), "home_team_id": "7", "away_team_id": "16"}

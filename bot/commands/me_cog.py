@@ -9,7 +9,7 @@ import time
 import aiohttp
 from twitchio.ext import commands
 
-from bot import twitch_auth
+from bot import supporter_ledger, twitch_auth
 from bot.commands.followage import _format_followed_since
 
 
@@ -82,11 +82,12 @@ def read_quarters(login, path=None):
     return total
 
 
-def format_profile(display_name, quarters, followed_at=None):
+def format_profile(display_name, quarters, followed_at=None, supporter=()):
     parts = [f"🙋 {display_name}"]
     formatted = _format_followed_since(followed_at) if followed_at else None
     if formatted:
         parts.append(f"💜 Followed {formatted[0]} ({formatted[1]} ago)")
+    parts.extend(supporter)
     parts.append(f"💰 {quarters:,} quarters")
     return " • ".join(parts)
 
@@ -150,7 +151,7 @@ class MeCog(commands.Cog):
         display = f"@{target.lstrip('@')}" if target else f"@{ctx.author.name}"
         user_id = str(ctx.author.id) if not target and getattr(ctx.author, "id", None) else None
         followed = await self.followed_at(login, user_id)
-        await ctx.send(format_profile(display, read_quarters(login), followed))
+        await ctx.send(format_profile(display, read_quarters(login), followed, supporter_ledger.ledger.profile(login)))
 
 
 def prepare(bot):

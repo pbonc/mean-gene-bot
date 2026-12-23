@@ -17,7 +17,7 @@ def load_main_offline():
             "bot.audio_manager": SimpleNamespace(AudioManager=Mock(side_effect=forbidden)),
             "pygame": Mock(),
             "playsound3": SimpleNamespace(playsound=Mock(side_effect=forbidden)),
-            "bot.overlay_server": SimpleNamespace(start_overlay_server=forbidden,
+            "bot.overlay_server": SimpleNamespace(create_overlay_app=forbidden, start_overlay_server=forbidden,
                                                    broadcast_overlay_message=Mock()),
             "bot.oauth_refresh": SimpleNamespace(auto_refresh_if_needed=forbidden),
             "bot.dependency_manager": SimpleNamespace(DependencyManager=Mock(

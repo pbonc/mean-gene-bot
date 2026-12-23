@@ -574,7 +574,10 @@ class MediaOverlayCog(commands.Cog):
         except Exception:
             pass
         self._registered.discard(cmd)
-        self.bot.add_command(commands.Command(name=cmd, func=media_player))
+        command = commands.Command(name=cmd, func=media_player)
+        # Safe inventory metadata derived from the actual playback entry.
+        command._inventory_category = "SFX" if "sfx" in entry else "Songs/Media"
+        self.bot.add_command(command)
         self._registered.add(cmd)
         self.logger.debug("Registered media overlay command: !%s", cmd)
 

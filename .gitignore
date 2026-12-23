@@ -90,3 +90,13 @@ data/coup_state.json
 data/fishing.db
 data/new_follower_state.json
 data/live_stats.json
+data/supporters.json
+
+# runtime state
+data/autoplay_state.json
+data/giveaway_state.json
+data/playlist_cache.json
+data/srx_splice.json
+data/user_quarters.json
+data/wotd_state.json
+data/counter_state.json
