@@ -385,6 +385,37 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(text, js)
 
 
+    async def test_controls_api(self):
+        for path in ('/control/api/controls', '/control/api/gamewatch/games'):
+            self.assertEqual((await self.client.get(path, headers=self.headers)).status, 401)
+        for path in ('/control/api/counter/reset', '/control/api/gamewatch/stop'):
+            self.assertEqual((await self.client.post(path, headers=self.mutation, json={})).status, 401)
+        csrf = await self.authenticate()
+        headers = {**self.mutation, 'X-CSRF-Token': csrf}
+        self.assertEqual((await self.client.post('/control/api/counter/reset', headers=headers, json={})).status, 503)
+        counter = SimpleNamespace(web_snapshot=Mock(return_value={'title': 'x'}), web_apply=Mock(return_value='x: 1'))
+        gamewatch = SimpleNamespace(web_snapshot=Mock(return_value={'watches': []}), web_stop=Mock(return_value=True),
+                                    web_start=AsyncMock(return_value=True), web_games=AsyncMock(return_value=[]))
+        cogs = {'CounterCog': counter, 'GameWatchCog': gamewatch}
+        channel = object()
+        bot = SimpleNamespace(get_cog=cogs.get, connected_channels=[channel])
+        self.server.command_bot = lambda: bot
+        data = await (await self.client.get('/control/api/controls', headers=self.headers)).json()
+        self.assertEqual((data['counter'], data['raffle']), ({'title': 'x'}, None))
+        response = await self.client.post('/control/api/counter/add', headers=headers, json={'value': 2})
+        self.assertEqual(response.status, 200)
+        counter.web_apply.assert_called_with('add', 2)
+        counter.web_apply.return_value = None
+        self.assertEqual((await self.client.post('/control/api/counter/bogus', headers=headers, json={})).status, 400)
+        self.assertEqual((await self.client.post('/control/api/counter/add', headers=headers, json={'x': 1})).status, 400)
+        self.assertEqual((await self.client.post('/control/api/gamewatch/start', headers=headers, json={'number': 3, 'tts': True})).status, 200)
+        gamewatch.web_start.assert_awaited_with(channel, 3, True)
+        self.assertEqual((await self.client.post('/control/api/gamewatch/start', headers=headers, json={})).status, 400)
+        self.assertEqual((await self.client.post('/control/api/gamewatch/start', headers=headers, json={'number': '3'})).status, 400)
+        self.assertEqual((await self.client.post('/control/api/gamewatch/stop', headers=headers, json={})).status, 200)
+        gamewatch.web_stop.assert_called_with(None)
+        self.assertEqual((await self.client.get('/control/api/gamewatch/games', headers=self.headers)).status, 200)
+
     async def test_srx_api_security_and_actions(self):
         for path in ('/control/api/srx', '/control/api/srx/search'):
             self.assertEqual((await self.client.get(path, headers=self.headers)).status, 401)

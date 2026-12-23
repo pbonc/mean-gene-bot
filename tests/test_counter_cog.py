@@ -32,6 +32,18 @@ class CounterTests(unittest.TestCase):
         self.run_cmd("--")
         self.assertEqual("Deaths: 10", self.run_cmd("", mod=False))
 
+    def test_web_apply_matches_chat_rules(self):
+        self.assertEqual("Counter started: Wins: 0", self.cog.web_apply("start", "Wins"))
+        self.assertEqual("Wins: 2", self.cog.web_apply("add", 2))
+        self.assertEqual("Wins: 1", self.cog.web_apply("add", -1))
+        self.assertEqual("Wins: 9", self.cog.web_apply("set", 9))
+        self.assertIsNone(self.cog.web_apply("set", "9"))
+        self.assertIsNone(self.cog.web_apply("add", True))
+        self.assertIsNone(self.cog.web_apply("add", 0))
+        self.assertIsNone(self.cog.web_apply("nope"))
+        self.cog.web_apply("reset")
+        self.assertEqual({"title": "", "value": 0, "active": False}, self.cog.web_snapshot())
+
     def test_set_and_reset(self):
         self.run_cmd("start Wins")
         self.assertEqual("Wins: -5", self.run_cmd("set -5"))

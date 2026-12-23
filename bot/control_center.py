@@ -142,6 +142,10 @@ class ControlCenterServer:
         self.app.router.add_get("/control/api/health", self.get_health)
         self.app.router.add_get("/control/api/logs", self.get_logs)
         self.app.router.add_get("/control/api/srx", self.get_srx)
+        self.app.router.add_get("/control/api/controls", self.get_controls)
+        self.app.router.add_post("/control/api/counter/{action}", self.counter_action)
+        self.app.router.add_get("/control/api/gamewatch/games", self.gamewatch_games)
+        self.app.router.add_post("/control/api/gamewatch/{action}", self.gamewatch_action)
         self.app.router.add_get("/control/api/srx/search", self.search_srx)
         self.app.router.add_post("/control/api/srx/{action}", self.srx_action)
         self.app.router.add_get("/control/assets/{asset}", self.asset)
@@ -349,9 +353,64 @@ class ControlCenterServer:
         logging.info("[CONTROL CENTER] srx %s %s -> %s", request.match_info["action"], body, message)
         return web.json_response({"ok": ok, "message": message, "state": cog.web_snapshot()}, status=200 if ok else 409)
 
+    def _cog(self, name):
+        bot = self.command_bot()
+        return bot.get_cog(name) if bot is not None else None
+
+    async def get_controls(self, request):
+        out = {}
+        for key, name in (("counter", "CounterCog"), ("raffle", "RaffleCog"), ("gamewatch", "GameWatchCog")):
+            cog = self._cog(name)
+            out[key] = cog.web_snapshot() if cog is not None else None
+        return web.json_response(out)
+
+    async def counter_action(self, request):
+        cog = self._cog("CounterCog")
+        if cog is None:
+            return web.json_response({"error": "Counter unavailable."}, status=503)
+        body = request["body"]
+        if not set(body) <= {"value"}:
+            return web.json_response({"error": "Unexpected fields."}, status=400)
+        reply = cog.web_apply(request.match_info["action"], body.get("value"))
+        if reply is None:
+            return web.json_response({"error": "Invalid counter action."}, status=400)
+        logging.info("[CONTROL CENTER] counter %s %s -> %s", request.match_info["action"], body, reply)
+        return web.json_response({"ok": True, "message": reply, "state": cog.web_snapshot()})
+
+    async def gamewatch_games(self, request):
+        cog = self._cog("GameWatchCog")
+        if cog is None:
+            return web.json_response({"error": "GameWatch unavailable."}, status=503)
+        try:
+            return web.json_response({"games": await cog.web_games()})
+        except Exception as error:
+            logging.warning("[CONTROL CENTER] GameWatch list failed: %s", type(error).__name__)
+            return web.json_response({"error": "Sports service unreachable."}, status=502)
+
+    async def gamewatch_action(self, request):
+        cog = self._cog("GameWatchCog")
+        if cog is None:
+            return web.json_response({"error": "GameWatch unavailable."}, status=503)
+        action, body = request.match_info["action"], request["body"]
+        number = body.get("number")
+        if not set(body) <= {"number", "tts"} or (number is not None and (not isinstance(number, int) or isinstance(number, bool))):
+            return web.json_response({"error": "Invalid fields."}, status=400)
+        if action == "stop":
+            ok = cog.web_stop(number)
+        elif action == "start" and number is not None:
+            channels = list(getattr(self.command_bot(), "connected_channels", None) or [])
+            if not channels:
+                return web.json_response({"error": "No Twitch channel is connected."}, status=409)
+            ok = await cog.web_start(channels[0], number, body.get("tts"))
+        else:
+            return web.json_response({"error": "Invalid action."}, status=400)
+        logging.info("[CONTROL CENTER] gamewatch %s %s -> %s", action, body, ok)
+        return web.json_response({"ok": ok, "message": "Done." if ok else "Not available; refresh the list.",
+                                  "state": cog.web_snapshot()}, status=200 if ok else 409)
+
     async def asset(self, request):
         name = request.match_info["asset"]
-        if name not in {"style.css", "login.js", "dashboard.js", "panels.js", "srx.js"}:
+        if name not in {"style.css", "login.js", "dashboard.js", "panels.js", "srx.js", "controls.js"}:
             raise web.HTTPNotFound()
         return web.Response(text=(Path(__file__).with_name("control_static") / name).read_text(encoding="utf-8"),
                             content_type="text/css" if name.endswith("css") else "text/javascript")

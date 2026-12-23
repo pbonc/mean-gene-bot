@@ -153,6 +153,23 @@ class CounterCog(commands.Cog):
         self._save()
         return f"{state['title']}: {new_value}"
 
+    def web_snapshot(self):
+        return dict(self.state)
+
+    def web_apply(self, action, value=None):
+        """Control Center actions; reuses the chat handler so rules stay identical. Returns the reply text."""
+        if action in ("stop", "reset"):
+            args = [action]
+        elif action == "start" and isinstance(value, str):
+            args = ["start", value]
+        elif action == "set" and isinstance(value, int) and not isinstance(value, bool):
+            args = ["set", str(value)]
+        elif action == "add" and isinstance(value, int) and not isinstance(value, bool) and value:
+            args = [f"+{value}" if value > 0 else str(value)]
+        else:
+            return None
+        return self.handle(True, args)
+
     @commands.command(name="counter")
     async def counter_command(self, ctx):
         args = ctx.message.content.split()[1:]

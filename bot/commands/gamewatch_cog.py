@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import time
-
+from types import SimpleNamespace
 from twitchio.ext import commands
 
 from bot.commands.tts_cog import _speak_text_with_voice
@@ -42,6 +42,27 @@ class GameWatchCog(commands.Cog):
             game["watch_number"] = self.number_by_id[game["id"]]
         self.catalog.sort(key=lambda game: game["watch_number"])
         return self.catalog
+
+    def web_snapshot(self):
+        return {"watches": [{"number": w["number"], "text": format_update(w["game"]), "tts": bool(w["tts"])}
+                            for w in self.watches.values()]}
+
+    async def web_games(self):
+        games = await self._available_games()
+        watching = {w["number"] for w in self.watches.values()}
+        return [{"number": g["watch_number"], "text": format_listing(g, g["watch_number"]),
+                 "watching": g["watch_number"] in watching} for g in games]
+
+    async def web_start(self, channel, number, tts):
+        ctx = SimpleNamespace(channel=channel, send=channel.send)
+        await self._select(ctx, number, bool(tts))
+        return any(w["number"] == number for w in self.watches.values())
+
+    def web_stop(self, number=None):
+        if number is None:
+            self._stop_all()
+            return True
+        return self._stop_number(number)
 
     @commands.command(name="gamewatch")
     async def gamewatch_command(self, ctx):
