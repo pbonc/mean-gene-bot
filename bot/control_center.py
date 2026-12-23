@@ -147,6 +147,8 @@ class ControlCenterServer:
         self.app.router.add_get("/control/api/gamewatch/games", self.gamewatch_games)
         self.app.router.add_post("/control/api/gamewatch/{action}", self.gamewatch_action)
         self.app.router.add_get("/control/api/srx/search", self.search_srx)
+        self.app.router.add_get("/control/api/playlists", self.get_playlists)
+        self.app.router.add_post("/control/api/playlists/{action}", self.playlist_action)
         self.app.router.add_post("/control/api/srx/{action}", self.srx_action)
         self.app.router.add_get("/control/assets/{asset}", self.asset)
 
@@ -348,6 +350,25 @@ class ControlCenterServer:
                         break
         return web.json_response({"results": rows})
 
+    async def get_playlists(self, request):
+        cog = self._srx_cog()
+        if cog is None:
+            return web.json_response({"error": "SRX unavailable."}, status=503)
+        return web.json_response(cog.playlists_snapshot())
+
+    async def playlist_action(self, request):
+        cog = self._srx_cog()
+        if cog is None:
+            return web.json_response({"error": "SRX unavailable."}, status=503)
+        body = request["body"]
+        if not set(body) <= {"code", "name", "number", "offset"}:
+            return web.json_response({"error": "Unexpected fields."}, status=400)
+        channels = list(getattr(self.command_bot(), "connected_channels", None) or [])
+        ok, message = await cog.web_playlist(request.match_info["action"], body.get("code"), body.get("name"),
+                                             body.get("number"), body.get("offset"), channels[0] if channels else None)
+        logging.info("[CONTROL CENTER] playlist %s %s -> %s", request.match_info["action"], body, message)
+        return web.json_response({"ok": ok, "message": message, "state": cog.playlists_snapshot()}, status=200 if ok else 409)
+
     async def srx_action(self, request):
         cog = self._srx_cog()
         if cog is None:
@@ -418,7 +439,7 @@ class ControlCenterServer:
 
     async def asset(self, request):
         name = request.match_info["asset"]
-        if name not in {"style.css", "login.js", "dashboard.js", "panels.js", "srx.js", "controls.js"}:
+        if name not in {"style.css", "login.js", "dashboard.js", "panels.js", "srx.js", "playlists.js", "controls.js"}:
             raise web.HTTPNotFound()
         return web.Response(text=(Path(__file__).with_name("control_static") / name).read_text(encoding="utf-8"),
                             content_type="text/css" if name.endswith("css") else "text/javascript")
