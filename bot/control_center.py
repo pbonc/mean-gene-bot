@@ -165,6 +165,8 @@ class ControlCenterServer:
             session = self._session(request)
             public = request.path == "/control/login" or request.path in {"/control/assets/login.js", "/control/assets/style.css"}
             if not public and (session is None or not session.authenticated):
+                if request.method == "GET" and request.path == "/control/" and "text/html" in request.headers.get("Accept", ""):
+                    raise web.HTTPFound("/control/login")
                 raise web.HTTPUnauthorized()
             if request.method not in {"GET", "HEAD"}:
                 if request.method != "POST" or request.headers.getall("Origin", []) != [self.settings.origin]:
@@ -184,6 +186,8 @@ class ControlCenterServer:
                     raise web.HTTPBadRequest()
                 request["body"] = body
             response = await handler(request)
+        except web.HTTPFound as redirect:
+            response = web.HTTPFound(redirect.location)
         except web.HTTPException as error:
             response = web.json_response({"error": "Request rejected"}, status=error.status)
         except Exception:

@@ -195,6 +195,8 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
         for path in ('/control/', '/control/api/status', '/control/assets/dashboard.js', '/control/api/commands'):
             response = await self.client.get(path, headers=self.headers)
             self.assertEqual(response.status, 401)
+        browser = await self.client.get('/control/', headers={**self.headers, 'Accept': 'text/html'}, allow_redirects=False)
+        self.assertEqual((browser.status, browser.headers['Location']), (302, '/control/login'))
         for path in ('/control/logout','/control/api/reconnect/twitch', '/control/api/commands/hello'):
             response = await self.client.post(path, headers=self.mutation, json={})
             self.assertEqual(response.status, 401)
