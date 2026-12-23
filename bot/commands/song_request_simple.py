@@ -2948,6 +2948,24 @@ class SongRequestCog(commands.Cog):
                 queue.insert(0, item)
             manager.reflow_splice()
             return True, "Moved to top." if action == "top" else "Removed."
+        if action in ("queue", "queue_next"):
+            song = manager.find_playlist_song(number) if isinstance(number, int) else None
+            if not song:
+                return False, "Song not found in the catalog."
+            if manager.is_song_in_queue(song):
+                return False, "Already in the queue."
+            if manager.queued_request_count() >= manager.max_queue_length:
+                return False, "Queue is full."
+            if song.get("youtube_url"):
+                asyncio.create_task(manager.start_smart_pre_cache(song, priority=DownloadQueue.PRIORITY_HIGH))
+            item = (song, getattr(channel, "name", None) or "Control Center", datetime.now())
+            if action == "queue_next":
+                manager.current_queue.insert(0, item)
+            else:
+                manager.current_queue.append(item)
+            manager.reflow_splice()
+            asyncio.create_task(manager._async_sync_queue_to_sheets())
+            return True, f"Queued #{number}: {song.get('title')}."
         splice = manager.splice
         if action in ("splice_on", "splice_off"):
             splice.set_enabled(action == "splice_on")

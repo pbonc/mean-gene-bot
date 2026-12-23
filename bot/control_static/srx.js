@@ -57,34 +57,39 @@
       row.append(actions);
       splice.append(row);
     }
-    const search = el('input'); search.type = 'search'; search.placeholder = `Search catalog (${s.catalog_size} songs) to add to Splice`;
-    const results = el('div');
-    let timer;
-    search.addEventListener('input', () => {
-      clearTimeout(timer);
-      timer = setTimeout(async () => {
-        if (!search.value.trim()) { results.replaceChildren(); return; }
-        try {
-          const data = await (await call('/control/api/srx/search?q=' + encodeURIComponent(search.value))).json();
-          results.replaceChildren(...data.results.map(r => {
-            const row = el('div', undefined, 'problem');
-            row.append(el('span', label(r)), button('Add', () => act('splice_add', {number: r.number})));
-            return row;
-          }));
-        } catch { results.replaceChildren(el('p', 'Search failed.')); }
-      }, 300);
-    });
-    splice.append(search, results);
-    panel.replaceChildren(now, controls, queue, splice);
+    panel.replaceChildren(now, controls, searchBox, queue, splice);
   }
+
+  // Persistent catalog search so typing is never interrupted by refreshes.
+  const searchBox = el('div', undefined, 'srx-search');
+  const search = el('input'); search.type = 'search'; search.placeholder = 'Search the SRX catalog (title, artist or number)';
+  const results = el('div');
+  searchBox.append(el('h2', 'Catalog search'), search, results);
+  async function runSearch() {
+    if (!search.value.trim()) { results.replaceChildren(); return; }
+    try {
+      const data = await (await call('/control/api/srx/search?q=' + encodeURIComponent(search.value))).json();
+      if (!data.results.length) { results.replaceChildren(el('p', 'No matches.')); return; }
+      results.replaceChildren(...data.results.map(r => {
+        const row = el('div', undefined, 'problem');
+        row.append(el('span', label(r)), el('small', [r.queued ? 'queued' : '', r.cooldown ? 'cooldown' : '', r.splice ? 'in splice' : ''].filter(Boolean).join(' · ')));
+        const actions = el('span', undefined, 'row-actions');
+        if (!r.queued) actions.append(button('Queue', () => act('queue', {number: r.number}).then(runSearch)), button('Play next', () => act('queue_next', {number: r.number}).then(runSearch)));
+        if (!r.splice) actions.append(button('+ Splice', () => act('splice_add', {number: r.number}).then(runSearch)));
+        row.append(actions);
+        return row;
+      }));
+    } catch { results.replaceChildren(el('p', 'Search failed.')); }
+  }
+  let searchTimer;
+  search.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 300); });
 
   async function load() {
     if (panel.hidden) return;
     try {
       const response = await call('/control/api/srx');
       if (!response.ok) { panel.replaceChildren(el('p', 'SRX unavailable.')); return; }
-      const focused = panel.contains(document.activeElement) && document.activeElement.tagName === 'INPUT';
-      if (!focused) render(await response.json());
+      render(await response.json());
     } catch { /* keep last view */ }
   }
   function sync() { panel.hidden = (location.hash.slice(1) || 'dashboard') !== 'srx'; message.hidden = panel.hidden; load(); }
