@@ -116,13 +116,15 @@ class ControlCenterServer:
     COOKIE = "meangene_control"
     PREFIX = "/control/"
 
-    def __init__(self, settings: ControlCenterSettings, status: Callable[[], DashboardStatus], *, clock=time.monotonic, commands=lambda: None, command_bot=lambda: None):
+    def __init__(self, settings: ControlCenterSettings, status: Callable[[], DashboardStatus], *, clock=time.monotonic, commands=lambda: None, command_bot=lambda: None, log_dir=None):
         settings.validate()
         self.settings = settings
         self._password_digest = hashlib.sha256(settings.password.encode()).digest()
         self.status = status
         self.commands = commands
         self.command_bot = command_bot
+        self.log_dir = log_dir or Path(__file__).resolve().parents[1] / "logs"
+        self.started_at = time.time()
         self.clock = clock
         self.sessions: dict[str, Session] = {}
         self.runner = None
@@ -137,6 +139,8 @@ class ControlCenterServer:
         self.app.router.add_post("/control/api/commands", self.create_command)
         self.app.router.add_post("/control/api/commands/{name}", self.edit_command)
         self.app.router.add_post("/control/api/reconnect/{service}", self.reconnect)
+        self.app.router.add_get("/control/api/health", self.get_health)
+        self.app.router.add_get("/control/api/logs", self.get_logs)
         self.app.router.add_get("/control/assets/{asset}", self.asset)
 
     def _session(self, request):
@@ -279,9 +283,35 @@ class ControlCenterServer:
             raise web.HTTPNotFound()
         return web.json_response({"error": "Reconnect unsupported", "supported": False}, status=409)
 
+    async def get_health(self, request):
+        from bot import live_stats, control_logs
+        bot = self.command_bot()
+        music = getattr(bot, "song_manager", None)
+        music_info = None
+        if music is not None:
+            music_info = {"playing": bool(getattr(music, "is_playing", False)),
+                          "paused": bool(getattr(music, "is_paused", False)),
+                          "queued": len(getattr(music, "current_queue", []) or [])}
+        return web.json_response({
+            "uptime_seconds": int(time.time() - self.started_at),
+            "eventsub": live_stats.status_snapshot(),
+            "music": music_info,
+            "problems": control_logs.summarise_problems(self.log_dir),
+        })
+
+    async def get_logs(self, request):
+        from bot import control_logs
+        try:
+            limit = int(request.query.get("limit", "200"))
+        except ValueError:
+            limit = 200
+        data = control_logs.read_logs(self.log_dir, request.query.get("level", "all"),
+                                      request.query.get("q", "")[:100], limit)
+        return web.json_response(data)
+
     async def asset(self, request):
         name = request.match_info["asset"]
-        if name not in {"style.css", "login.js", "dashboard.js"}:
+        if name not in {"style.css", "login.js", "dashboard.js", "panels.js"}:
             raise web.HTTPNotFound()
         return web.Response(text=(Path(__file__).with_name("control_static") / name).read_text(encoding="utf-8"),
                             content_type="text/css" if name.endswith("css") else "text/javascript")

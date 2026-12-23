@@ -385,6 +385,51 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(text, js)
 
 
+    async def test_health_and_logs_api(self):
+        for path in ('/control/api/health', '/control/api/logs'):
+            self.assertEqual((await self.client.get(path, headers=self.headers)).status, 401)
+        await self.authenticate()
+        import tempfile
+        self.server.log_dir = Path(tempfile.mkdtemp())
+        (self.server.log_dir / 'bot_1.log').write_text('2026-01-01 10:00:00,1 ERROR oops password=hunter2hunter2\n', encoding='utf-8')
+        health = await (await self.client.get('/control/api/health', headers=self.headers)).json()
+        self.assertEqual(health['problems']['errors'], 1)
+        self.assertIn('eventsub', health)
+        logs = await (await self.client.get('/control/api/logs?level=error', headers=self.headers)).json()
+        self.assertEqual(len(logs['entries']), 1)
+        self.assertNotIn('hunter2hunter2', logs['entries'][0]['message'])
+        self.assertEqual((await self.client.get('/control/assets/panels.js', headers=self.headers)).status, 200)
+
+
+class ControlLogsTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.dir = Path(tempfile.mkdtemp())
+        (self.dir / 'bot_20260101_000000.log').write_text(
+            '2026-01-01 10:00:00,100 INFO started\n'
+            '2026-01-01 10:00:01,100 WARNING Fetch failed after 3 tries\n'
+            '2026-01-01 10:00:02,100 WARNING Fetch failed after 5 tries\n'
+            '2026-01-01 10:00:03,100 ERROR boom token=abcdef1234567890\nTraceback line\n', encoding='utf-8')
+
+    def test_filter_mask_and_tracebacks(self):
+        from bot import control_logs
+        data = control_logs.read_logs(self.dir, 'error')
+        self.assertEqual(len(data['entries']), 1)
+        self.assertIn('Traceback line', data['entries'][0]['message'])
+        self.assertNotIn('abcdef1234567890', data['entries'][0]['message'])
+        self.assertEqual(len(control_logs.read_logs(self.dir, 'all', 'fetch')['entries']), 2)
+
+    def test_problem_grouping(self):
+        from bot import control_logs
+        summary = control_logs.summarise_problems(self.dir)
+        self.assertEqual((summary['errors'], summary['warnings']), (1, 2))
+        self.assertEqual(summary['groups'][0]['count'], 2)
+
+    def test_missing_directory(self):
+        from bot import control_logs
+        self.assertIsNone(control_logs.read_logs(self.dir / 'nope')['file'])
+
+
 class LifecycleTests(unittest.IsolatedAsyncioTestCase):
     async def test_specific_disabled_diagnostics_from_real_startup_branch(self):
         tree = ast.parse((ROOT / 'bot/main.py').read_text(encoding='utf-8'))

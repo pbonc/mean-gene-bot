@@ -38,6 +38,13 @@ SUBSCRIPTIONS = (
 
 _state = {}
 
+# Read-only snapshot for the Control Center health page.
+status = {"connected": False, "subscriptions": {}, "last_message": None, "last_error": None}
+
+
+def status_snapshot():
+    return {**status, "subscriptions": dict(status["subscriptions"])}
+
 
 def _load_state():
     global _state
@@ -214,11 +221,16 @@ class LiveStats:
             async with session.post(f"{HELIX}/eventsub/subscriptions", json=body, headers=headers) as response:
                 if response.status not in (200, 202):
                     LOGGER.warning("EventSub %s subscribe failed: HTTP %s", sub_type, response.status)
+                    status["subscriptions"][sub_type] = f"HTTP {response.status}"
+                else:
+                    status["subscriptions"][sub_type] = "ok"
 
     async def _handle_message(self, session, message, state):
         meta = message.get("metadata") or {}
         payload = message.get("payload") or {}
         kind = meta.get("message_type")
+        status["connected"] = True
+        status["last_message"] = time.time()
         if kind == "session_welcome":
             info = payload.get("session") or {}
             state["keepalive"] = int(info.get("keepalive_timeout_seconds") or 10)
@@ -266,6 +278,8 @@ class LiveStats:
                 raise
             except Exception as error:
                 LOGGER.warning("EventSub connection problem (%s); retrying in %ss", error, backoff)
+                status["connected"] = False
+                status["last_error"] = str(error)[:200]
                 url, subscribed = EVENTSUB_URL, False
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, RECONNECT_MAX_BACKOFF)
