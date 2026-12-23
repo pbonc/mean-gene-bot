@@ -15,6 +15,7 @@ from typing import Dict, List, Optional
 from datetime import datetime, timezone, timedelta
 
 from bot.srx_splice import AUTO, Splice
+from bot.srx_playlists import Playlists, valid_code
 
 # Import the new music sheets manager
 try:
@@ -300,6 +301,9 @@ class SimpleSongManager:
         self.quarters_per_youtube_request = 1
         self.max_queue_length = 50
         self.splice = Splice(os.path.join(DATA_DIR, "srx_splice.json"))
+        self.playlists = Playlists(os.path.join(DATA_DIR, "srx_playlists.json"))
+        self.active_playlist = None  # Deliberately never persisted.
+        self.playlist_cursor = 0
         
         # Playback state
         self.is_playing = False
@@ -943,6 +947,44 @@ class SimpleSongManager:
         if planned != self.current_queue:
             self.current_queue[:] = planned
             asyncio.create_task(self._async_sync_queue_to_sheets())
+
+    def queue_playlist(self, code, requester_name):
+        """Append a playlist's songs in order. Returns (added, skipped)."""
+        entry = self.playlists.get(code)
+        added = skipped = 0
+        for number in entry["songs"] if entry else []:
+            song = self.find_playlist_song(number)
+            if (not song or self.is_song_in_queue(song)
+                    or self.queued_request_count() >= self.max_queue_length):
+                skipped += 1
+                continue
+            if added == 0 and song.get("youtube_url"):
+                asyncio.create_task(self.start_smart_pre_cache(song, priority=DownloadQueue.PRIORITY_HIGH))
+            self.current_queue.append((song, requester_name, datetime.now()))
+            added += 1
+        if added:
+            self.reflow_splice()
+            asyncio.create_task(self._async_sync_queue_to_sheets())
+        return added, skipped
+
+    def set_active_playlist(self, code):
+        code = code.lower() if code else None
+        if code and self.playlists.get(code) is None:
+            return False
+        self.active_playlist = code
+        self.playlist_cursor = 0
+        return True
+
+    def next_playlist_song(self):
+        """Next song of the autoplay playlist, in the order added; None if it can't supply one."""
+        entry = self.playlists.get(self.active_playlist) if self.active_playlist else None
+        songs = [s for s in (self.find_playlist_song(n) for n in (entry or {}).get("songs", [])) if s]
+        if not songs:
+            self.active_playlist = None
+            return None
+        song = songs[self.playlist_cursor % len(songs)]
+        self.playlist_cursor = (self.playlist_cursor + 1) % len(songs)
+        return song
 
     def find_playlist_song(self, number: int) -> Optional[Dict]:
         for song in self.playlist_cache:
@@ -2750,13 +2792,15 @@ class SimpleSongManager:
             import os
             # Use pre-cached random song if available and cached
             random_song = None
-            if (self.next_random_cached and 
+            if self.active_playlist:
+                random_song = self.next_playlist_song()
+            if (random_song is None and self.next_random_cached and 
                 self.next_random_cached.get('youtube_url') and
                 os.path.exists(self._get_cache_filename(self.next_random_cached))):
                 random_song = self.next_random_cached
                 self.next_random_cached = None  # Reset for next time
                 self.logger.info(f"Using pre-cached random song: {random_song['title']}")
-            else:
+            elif random_song is None:
                 random_song = self.get_random_playlist_song()
                 
             if random_song:
@@ -2908,6 +2952,54 @@ class SongRequestCog(commands.Cog):
             "catalog_size": len(manager.playlist_cache),
         }
 
+    def playlists_snapshot(self):
+        manager = self.manager
+        out = []
+        for code, entry in sorted(manager.playlists.lists.items()):
+            songs = []
+            for number in entry["songs"]:
+                song = manager.find_playlist_song(number) or {"number": number, "title": "(not in catalog)"}
+                songs.append({"number": number, "title": song.get("title"), "artist": song.get("artist")})
+            out.append({"code": code, "name": entry["name"], "songs": songs})
+        return {"playlists": out, "active": manager.active_playlist}
+
+    async def web_playlist(self, action, code=None, name=None, number=None, offset=None, channel=None):
+        """Playlist actions from the Control Center. Returns (ok, message)."""
+        manager = self.manager
+        store = manager.playlists
+        if not isinstance(code, str) or (action != "off" and store.get(code) is None and action != "create"):
+            return False, "Playlist not found."
+        if action == "create":
+            return store.create(code, name)
+        if action == "rename":
+            return (True, "Renamed.") if store.rename(code, name) else (False, "Could not rename.")
+        if action == "delete":
+            if manager.active_playlist == code.lower():
+                manager.set_active_playlist(None)
+            return (True, "Deleted.") if store.delete(code) else (False, "Playlist not found.")
+        if action in ("add", "remove", "move") and (not isinstance(number, int) or isinstance(number, bool)):
+            return False, "Song number required."
+        if action == "add":
+            if not manager.find_playlist_song(number):
+                return False, "Song not found in the catalog."
+            return store.add_song(code, number)
+        if action == "remove":
+            return (True, "Removed.") if store.remove_song(code, number) else (False, "Not in that playlist.")
+        if action == "move":
+            return (True, "Moved.") if store.move_song(code, number, offset) else (False, "Can't move that way.")
+        if action == "play":
+            added, skipped = manager.queue_playlist(code, getattr(channel, "name", None) or "Control Center")
+            if not added:
+                return False, "Nothing queued (songs already queued or queue full)."
+            return True, f"Queued {added} song(s)" + (f", {skipped} skipped." if skipped else ".")
+        if action == "autoplay_on":
+            manager.set_active_playlist(code)
+            return True, "Autoplay follows this playlist."
+        if action == "autoplay_off":
+            manager.set_active_playlist(None)
+            return True, "Autoplay back to random."
+        return False, "Unknown action."
+
     async def web_control(self, action, number=None, index=None, channel=None):
         """Mod actions from the Control Center. Returns (ok, message)."""
         manager = self.manager
@@ -3021,6 +3113,68 @@ class SongRequestCog(commands.Cog):
                 await ctx.send(f"🧵 Removed #{parts[1]} from the SRX Splice pool.")
             else:
                 await ctx.send(f"❌ #{parts[1]} is not in the SRX Splice pool.")
+        else:
+            await ctx.send(f"❌ {usage}")
+
+    @commands.command(name="srxpl")
+    async def srx_playlist_command(self, ctx, *, argument: str = ""):
+        """Named SRX playlists. `!srxpl` lists them; mods manage and queue them."""
+        manager = self.manager
+        parts = (argument or "").split()
+        author = ctx.author
+        channel_name = getattr(ctx.channel, "name", None)
+        is_mod = bool(author.is_mod or author.is_broadcaster
+                      or (channel_name and author.name.lower() == channel_name.lower()))
+        if not parts:
+            lists = manager.playlists.lists
+            if not lists:
+                await ctx.send("🎶 No SRX playlists yet.")
+                return
+            shown = ", ".join(f"{c} ({len(v['songs'])})" for c, v in sorted(lists.items()))
+            await ctx.send(f"🎶 SRX playlists: {shown}")
+            return
+        if not is_mod:
+            return
+        usage = "Usage: `!srxpl <code>` | `<code> add <#>` | `<code> remove <#>` | `<code> delete` | `<code> on` | `off`"
+        word = parts[0].lower()
+        if word == "off" and len(parts) == 1:
+            manager.set_active_playlist(None)
+            await ctx.send("🎶 Playlist autoplay off; back to random songs.")
+            return
+        if not valid_code(word):
+            await ctx.send(f"❌ {usage}")
+            return
+        playlist = manager.playlists.get(word)
+        if len(parts) == 1:
+            if playlist is None:
+                await ctx.send(f"❌ No playlist `{word}`.")
+                return
+            added, skipped = manager.queue_playlist(word, ctx.author.name)
+            await ctx.send(f"🎶 Queued {added} song(s) from {playlist['name']}" + (f" ({skipped} skipped)" if skipped else ""))
+        elif len(parts) == 3 and parts[1].lower() in ("add", "remove") and parts[2].isdigit():
+            number = int(parts[2])
+            if parts[1].lower() == "add":
+                song = manager.find_playlist_song(number)
+                if not song:
+                    await ctx.send(f"❌ Song #{number} not found in the catalog.")
+                    return
+                if playlist is None:
+                    manager.playlists.create(word)
+                ok, message = manager.playlists.add_song(word, number)
+                await ctx.send(f"🎶 Added #{number} to {word}." if ok else f"❌ {message}")
+            elif manager.playlists.remove_song(word, number):
+                await ctx.send(f"🎶 Removed #{number} from {word}.")
+            else:
+                await ctx.send(f"❌ #{number} isn't in {word}.")
+        elif len(parts) == 2 and parts[1].lower() == "delete":
+            if manager.active_playlist == word:
+                manager.set_active_playlist(None)
+            await ctx.send(f"🎶 Deleted {word}." if manager.playlists.delete(word) else f"❌ No playlist `{word}`.")
+        elif len(parts) == 2 and parts[1].lower() == "on":
+            if manager.set_active_playlist(word):
+                await ctx.send(f"🎶 Autoplay will follow {word} in order. `!srxpl off` to stop.")
+            else:
+                await ctx.send(f"❌ No playlist `{word}`.")
         else:
             await ctx.send(f"❌ {usage}")
 

@@ -440,6 +440,22 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
         cog.web_control.assert_awaited_with('skip', None, None, None)
         self.assertEqual((await self.client.post('/control/api/srx/skip', headers=headers, json={'evil': 1})).status, 400)
 
+    async def test_playlists_api(self):
+        self.assertEqual((await self.client.get('/control/api/playlists', headers=self.headers)).status, 401)
+        self.assertEqual((await self.client.post('/control/api/playlists/play', headers=self.mutation, json={})).status, 401)
+        csrf = await self.authenticate()
+        self.assertEqual((await self.client.get('/control/api/playlists', headers=self.headers)).status, 503)
+        cog = SimpleNamespace(playlists_snapshot=Mock(return_value={'playlists': [], 'active': None}),
+                              web_playlist=AsyncMock(return_value=(True, 'Done.')))
+        self.server.command_bot = lambda: SimpleNamespace(get_cog=lambda n: cog, connected_channels=[])
+        self.assertEqual((await self.client.get('/control/api/playlists', headers=self.headers)).status, 200)
+        headers = {**self.mutation, 'X-CSRF-Token': csrf}
+        response = await self.client.post('/control/api/playlists/add', headers=headers, json={'code': 'met', 'number': 3})
+        self.assertEqual(response.status, 200)
+        cog.web_playlist.assert_awaited_with('add', 'met', None, 3, None, None)
+        self.assertEqual((await self.client.post('/control/api/playlists/add', headers=headers, json={'evil': 1})).status, 400)
+        self.assertEqual((await self.client.get('/control/assets/playlists.js', headers=self.headers)).status, 200)
+
     async def test_health_and_logs_api(self):
         for path in ('/control/api/health', '/control/api/logs'):
             self.assertEqual((await self.client.get(path, headers=self.headers)).status, 401)
