@@ -27,7 +27,8 @@ class SimpleRaffleState:
         self._persisted_fields = {}
         self.is_open = False
         self.entries_per_chat = 1
-        self.entry_limit = None  # max numbers one person may hold on the board; None = unlimited
+        self.entry_limit = None  # max numbers one person may place per opening; None = unlimited
+        self.session_picks = {}  # user -> numbers placed since the raffle last opened
 
         self.picks = {}    # 'NNN' -> user
         self.winner = None
@@ -86,6 +87,8 @@ class SimpleRaffleState:
             self.entries_per_chat = data.get("entries_per_chat", 1)
             limit = data.get("entry_limit")
             self.entry_limit = limit if isinstance(limit, int) and limit > 0 else None
+            stored = data.get("session_picks")
+            self.session_picks = dict(stored) if isinstance(stored, dict) else {}
             self.entries = data.get("entries", {})
             self.picks = data.get("picks", {})
             self.winner = data.get("winner", None)
@@ -114,6 +117,7 @@ class SimpleRaffleState:
             "is_open": self.is_open,
             "entries_per_chat": self.entries_per_chat,
             "entry_limit": self.entry_limit,
+            "session_picks": self.session_picks,
             "entries": self.entries,
             "picks": sorted_picks,
             "winner": self.winner,
@@ -140,21 +144,25 @@ class SimpleRaffleState:
         self.is_open = True
         self.entries_per_chat = entries_per_chat
         self.entry_limit = entry_limit
+        self.session_picks = {}
         self.chat_awarded = set()
         self.first_chatter_awarded = False
         self.first_chatter_user = None
         self.save()
 
     def _pick_limit_error(self, user, additional):
-        """Return a refusal message when claiming `additional` numbers would exceed the session limit."""
+        """Return a refusal message when `additional` picks would exceed this opening's limit."""
         if not self.entry_limit:
             return None
-        held = len(self.user_picks(user))
-        if held + additional <= self.entry_limit:
+        used = self.session_picks.get(user, 0)
+        if used + additional <= self.entry_limit:
             return None
-        remaining = max(0, self.entry_limit - held)
+        remaining = max(0, self.entry_limit - used)
         return (f"Entry limit is {self.entry_limit} per person this raffle "
-                f"(you have {held} on the board, {remaining} left).")
+                f"(you have placed {used}, {remaining} left).")
+
+    def _count_session_picks(self, user, count):
+        self.session_picks[user] = self.session_picks.get(user, 0) + count
 
     def close_raffle(self):
         self.is_open = False
@@ -271,6 +279,7 @@ class SimpleRaffleState:
         if limit_error:
             return False, limit_error
         self.entries[user] -= len(picks_to_make)
+        self._count_session_picks(user, len(picks_to_make))
         for num in picks_to_make:
             self.picks[num] = user
         self.save()
@@ -295,6 +304,7 @@ class SimpleRaffleState:
             return False, f"Not enough available numbers left to pick {count}."
         picks = random.sample(available, count)
         self.entries[user] -= count
+        self._count_session_picks(user, count)
         for num in picks:
             self.picks[num] = user
         self.save()

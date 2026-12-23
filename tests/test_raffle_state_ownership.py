@@ -27,7 +27,7 @@ RaffleWriter = load_writer_class()
 UNION_STATE = {
     "entries": {"alice": 10}, "picks": {"007": "alice"},
     "prize": {"description": "Legacy prize"},
-    "is_open": True, "entries_per_chat": 3, "entry_limit": None, "winner": "bob",
+    "is_open": True, "entries_per_chat": 3, "entry_limit": None, "session_picks": {}, "winner": "bob",
     "giveaway_jail_user": "bob", "winning_number": "123",
     "chat_awarded": ["alice"], "first_chatter_awarded": True,
     "first_chatter_user": "alice", "ignored_users": ["ignored"],
@@ -188,9 +188,12 @@ class RaffleOwnershipTests(unittest.TestCase):
         self.assertFalse(writer.pick_random_numbers("dana", 1)[0])
         self.assertEqual(8, writer.user_entries("dana"))
         self.assertEqual(2, RaffleWriter(self.path).entry_limit)
+        writer.open_raffle(1, 3)
+        self.assertTrue(writer.pick_numbers("dana", ["102", "103", "104"])[0])
+        self.assertFalse(writer.pick_numbers("dana", ["105"])[0])
         writer.open_raffle(1)
         self.assertIsNone(writer.entry_limit)
-        self.assertTrue(writer.pick_numbers("dana", ["102"])[0])
+        self.assertTrue(writer.pick_numbers("dana", ["105"])[0])
 
     def test_reset_preserves_balances_jackpot_and_unknown_fields(self):
         writer = RaffleWriter(self.path)
