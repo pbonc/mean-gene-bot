@@ -385,6 +385,26 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(text, js)
 
 
+    async def test_srx_api_security_and_actions(self):
+        for path in ('/control/api/srx', '/control/api/srx/search'):
+            self.assertEqual((await self.client.get(path, headers=self.headers)).status, 401)
+        self.assertEqual((await self.client.post('/control/api/srx/skip', headers=self.mutation, json={})).status, 401)
+        csrf = await self.authenticate()
+        self.assertEqual((await self.client.get('/control/api/srx', headers=self.headers)).status, 503)
+        cog = SimpleNamespace(web_snapshot=Mock(return_value={'queue': []}),
+                              web_control=AsyncMock(return_value=(True, 'Done.')),
+                              manager=SimpleNamespace(playlist_cache=[{'number': 7, 'title': 'Hello', 'artist': 'Adele'}]))
+        bot = SimpleNamespace(get_cog=lambda name: cog if name == 'SongRequestCog' else None, connected_channels=[])
+        self.server.command_bot = lambda: bot
+        self.assertEqual((await (await self.client.get('/control/api/srx', headers=self.headers)).json()), {'queue': []})
+        found = await (await self.client.get('/control/api/srx/search?q=adele', headers=self.headers)).json()
+        self.assertEqual(found['results'][0]['number'], 7)
+        headers = {**self.mutation, 'X-CSRF-Token': csrf}
+        response = await self.client.post('/control/api/srx/skip', headers=headers, json={})
+        self.assertEqual(response.status, 200)
+        cog.web_control.assert_awaited_with('skip', None, None, None)
+        self.assertEqual((await self.client.post('/control/api/srx/skip', headers=headers, json={'evil': 1})).status, 400)
+
     async def test_health_and_logs_api(self):
         for path in ('/control/api/health', '/control/api/logs'):
             self.assertEqual((await self.client.get(path, headers=self.headers)).status, 401)

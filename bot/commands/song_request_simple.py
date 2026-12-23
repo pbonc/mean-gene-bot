@@ -2888,6 +2888,84 @@ class SongRequestCog(commands.Cog):
         title = song_info.get('title', 'Your song')
         await ctx.send(f"🗑️ Removed your last queued song: {title}.{refund_text}")
 
+    def web_snapshot(self):
+        """Read-only view of the SRX state for the Control Center."""
+        manager = self.manager
+        def brief(song, requester=None):
+            return {"number": song.get("number"), "title": song.get("title"), "artist": song.get("artist"),
+                    "requester": requester, "auto": bool(song.get(AUTO))}
+        current = manager.current_song_info
+        splice = manager.splice
+        catalog = {s["number"]: s for s in manager.playlist_cache}
+        return {
+            "now": brief(*current[:2]) if current else None,
+            "playing": bool(manager.is_playing), "paused": bool(manager.is_paused),
+            "enabled": bool(manager.music_enabled), "running": bool(self.playlist_running),
+            "queue": [dict(brief(item[0], item[1]), index=i) for i, item in enumerate(manager.current_queue)],
+            "splice": {"enabled": bool(splice.enabled),
+                       "pool": [dict(brief(catalog.get(n, {"number": n, "title": "(not in catalog)"})),
+                                     plays=info.get("plays", 0)) for n, info in sorted(splice.pool.items())]},
+            "catalog_size": len(manager.playlist_cache),
+        }
+
+    async def web_control(self, action, number=None, index=None, channel=None):
+        """Mod actions from the Control Center. Returns (ok, message)."""
+        manager = self.manager
+        if action == "start":
+            if channel is None:
+                return False, "No Twitch channel is connected."
+            manager.music_enabled = True
+            self.playlist_running = True
+            if self.playlist_task and not self.playlist_task.done():
+                self.playlist_task.cancel()
+            self.playlist_task = asyncio.create_task(self._run_playlist(channel))
+            return True, "SRX started."
+        if action == "stop":
+            manager.music_enabled = False
+            self.playlist_running = False
+            if self.playlist_task:
+                self.playlist_task.cancel()
+            await manager.stop_music()
+            return True, "SRX stopped."
+        if action == "pause":
+            if manager.is_paused:
+                return (True, "Resumed.") if manager.resume_music() else (False, "Backend cannot resume.")
+            if manager.is_playing:
+                return (True, "Paused.") if manager.pause_music() else (False, "Backend cannot pause.")
+            return False, "Nothing is playing."
+        if action == "skip":
+            await manager.stop_music()
+            manager.is_paused = False
+            if manager.music_enabled and self.playlist_running:
+                await manager.process_queue(channel)
+            return True, "Skipped."
+        if action in ("remove", "top"):
+            queue = manager.current_queue
+            if not isinstance(index, int) or not 0 <= index < len(queue) or queue[index][0].get("number") != number:
+                return False, "Queue changed; refresh and try again."
+            item = queue.pop(index)
+            if action == "top":
+                queue.insert(0, item)
+            manager.reflow_splice()
+            return True, "Moved to top." if action == "top" else "Removed."
+        splice = manager.splice
+        if action in ("splice_on", "splice_off"):
+            splice.set_enabled(action == "splice_on")
+        elif action == "splice_add":
+            if not isinstance(number, int) or not manager.find_playlist_song(number):
+                return False, "Song not found in the catalog."
+            if not splice.add(number):
+                return False, "Already in the pool."
+        elif action == "splice_remove":
+            if not isinstance(number, int) or not splice.remove(number):
+                return False, "Not in the pool."
+        elif action == "splice_clear":
+            splice.clear()
+        else:
+            return False, "Unknown action."
+        manager.reflow_splice()
+        return True, "Done."
+
     async def _handle_splice_command(self, ctx, argument):
         """Mod/broadcaster-only SRX Splice controls: on|off|<n>|remove <n>|clear."""
         author = ctx.author

@@ -141,6 +141,9 @@ class ControlCenterServer:
         self.app.router.add_post("/control/api/reconnect/{service}", self.reconnect)
         self.app.router.add_get("/control/api/health", self.get_health)
         self.app.router.add_get("/control/api/logs", self.get_logs)
+        self.app.router.add_get("/control/api/srx", self.get_srx)
+        self.app.router.add_get("/control/api/srx/search", self.search_srx)
+        self.app.router.add_post("/control/api/srx/{action}", self.srx_action)
         self.app.router.add_get("/control/assets/{asset}", self.asset)
 
     def _session(self, request):
@@ -309,9 +312,46 @@ class ControlCenterServer:
                                       request.query.get("q", "")[:100], limit)
         return web.json_response(data)
 
+    def _srx_cog(self):
+        bot = self.command_bot()
+        return bot.get_cog("SongRequestCog") if bot is not None else None
+
+    async def get_srx(self, request):
+        cog = self._srx_cog()
+        if cog is None:
+            return web.json_response({"error": "SRX unavailable."}, status=503)
+        return web.json_response(cog.web_snapshot())
+
+    async def search_srx(self, request):
+        cog = self._srx_cog()
+        if cog is None:
+            return web.json_response({"error": "SRX unavailable."}, status=503)
+        needle = request.query.get("q", "").strip().lower()[:60]
+        rows = []
+        if needle:
+            for song in cog.manager.playlist_cache:
+                if needle in f"{song.get('title','')} {song.get('artist','')} {song.get('number')}".lower():
+                    rows.append({"number": song.get("number"), "title": song.get("title"), "artist": song.get("artist")})
+                    if len(rows) >= 25:
+                        break
+        return web.json_response({"results": rows})
+
+    async def srx_action(self, request):
+        cog = self._srx_cog()
+        if cog is None:
+            return web.json_response({"error": "SRX unavailable."}, status=503)
+        body = request["body"]
+        if not set(body) <= {"number", "index"}:
+            return web.json_response({"error": "Unexpected fields."}, status=400)
+        channels = list(getattr(self.command_bot(), "connected_channels", None) or [])
+        ok, message = await cog.web_control(request.match_info["action"], body.get("number"), body.get("index"),
+                                            channels[0] if channels else None)
+        logging.info("[CONTROL CENTER] srx %s %s -> %s", request.match_info["action"], body, message)
+        return web.json_response({"ok": ok, "message": message, "state": cog.web_snapshot()}, status=200 if ok else 409)
+
     async def asset(self, request):
         name = request.match_info["asset"]
-        if name not in {"style.css", "login.js", "dashboard.js", "panels.js"}:
+        if name not in {"style.css", "login.js", "dashboard.js", "panels.js", "srx.js"}:
             raise web.HTTPNotFound()
         return web.Response(text=(Path(__file__).with_name("control_static") / name).read_text(encoding="utf-8"),
                             content_type="text/css" if name.endswith("css") else "text/javascript")
