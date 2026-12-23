@@ -385,6 +385,102 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(text, js)
 
 
+    async def test_controls_api(self):
+        for path in ('/control/api/controls', '/control/api/gamewatch/games'):
+            self.assertEqual((await self.client.get(path, headers=self.headers)).status, 401)
+        for path in ('/control/api/counter/reset', '/control/api/gamewatch/stop'):
+            self.assertEqual((await self.client.post(path, headers=self.mutation, json={})).status, 401)
+        csrf = await self.authenticate()
+        headers = {**self.mutation, 'X-CSRF-Token': csrf}
+        self.assertEqual((await self.client.post('/control/api/counter/reset', headers=headers, json={})).status, 503)
+        counter = SimpleNamespace(web_snapshot=Mock(return_value={'title': 'x'}), web_apply=Mock(return_value='x: 1'))
+        gamewatch = SimpleNamespace(web_snapshot=Mock(return_value={'watches': []}), web_stop=Mock(return_value=True),
+                                    web_start=AsyncMock(return_value=True), web_games=AsyncMock(return_value=[]))
+        cogs = {'CounterCog': counter, 'GameWatchCog': gamewatch}
+        channel = object()
+        bot = SimpleNamespace(get_cog=cogs.get, connected_channels=[channel])
+        self.server.command_bot = lambda: bot
+        data = await (await self.client.get('/control/api/controls', headers=self.headers)).json()
+        self.assertEqual((data['counter'], data['raffle']), ({'title': 'x'}, None))
+        response = await self.client.post('/control/api/counter/add', headers=headers, json={'value': 2})
+        self.assertEqual(response.status, 200)
+        counter.web_apply.assert_called_with('add', 2)
+        counter.web_apply.return_value = None
+        self.assertEqual((await self.client.post('/control/api/counter/bogus', headers=headers, json={})).status, 400)
+        self.assertEqual((await self.client.post('/control/api/counter/add', headers=headers, json={'x': 1})).status, 400)
+        self.assertEqual((await self.client.post('/control/api/gamewatch/start', headers=headers, json={'number': 3, 'tts': True})).status, 200)
+        gamewatch.web_start.assert_awaited_with(channel, 3, True)
+        self.assertEqual((await self.client.post('/control/api/gamewatch/start', headers=headers, json={})).status, 400)
+        self.assertEqual((await self.client.post('/control/api/gamewatch/start', headers=headers, json={'number': '3'})).status, 400)
+        self.assertEqual((await self.client.post('/control/api/gamewatch/stop', headers=headers, json={})).status, 200)
+        gamewatch.web_stop.assert_called_with(None)
+        self.assertEqual((await self.client.get('/control/api/gamewatch/games', headers=self.headers)).status, 200)
+
+    async def test_srx_api_security_and_actions(self):
+        for path in ('/control/api/srx', '/control/api/srx/search'):
+            self.assertEqual((await self.client.get(path, headers=self.headers)).status, 401)
+        self.assertEqual((await self.client.post('/control/api/srx/skip', headers=self.mutation, json={})).status, 401)
+        csrf = await self.authenticate()
+        self.assertEqual((await self.client.get('/control/api/srx', headers=self.headers)).status, 503)
+        cog = SimpleNamespace(web_snapshot=Mock(return_value={'queue': []}),
+                              web_control=AsyncMock(return_value=(True, 'Done.')),
+                              manager=SimpleNamespace(playlist_cache=[{'number': 7, 'title': 'Hello', 'artist': 'Adele'}]))
+        bot = SimpleNamespace(get_cog=lambda name: cog if name == 'SongRequestCog' else None, connected_channels=[])
+        self.server.command_bot = lambda: bot
+        self.assertEqual((await (await self.client.get('/control/api/srx', headers=self.headers)).json()), {'queue': []})
+        found = await (await self.client.get('/control/api/srx/search?q=adele', headers=self.headers)).json()
+        self.assertEqual(found['results'][0]['number'], 7)
+        headers = {**self.mutation, 'X-CSRF-Token': csrf}
+        response = await self.client.post('/control/api/srx/skip', headers=headers, json={})
+        self.assertEqual(response.status, 200)
+        cog.web_control.assert_awaited_with('skip', None, None, None)
+        self.assertEqual((await self.client.post('/control/api/srx/skip', headers=headers, json={'evil': 1})).status, 400)
+
+    async def test_health_and_logs_api(self):
+        for path in ('/control/api/health', '/control/api/logs'):
+            self.assertEqual((await self.client.get(path, headers=self.headers)).status, 401)
+        await self.authenticate()
+        import tempfile
+        self.server.log_dir = Path(tempfile.mkdtemp())
+        (self.server.log_dir / 'bot_1.log').write_text('2026-01-01 10:00:00,1 ERROR oops password=hunter2hunter2\n', encoding='utf-8')
+        health = await (await self.client.get('/control/api/health', headers=self.headers)).json()
+        self.assertEqual(health['problems']['errors'], 1)
+        self.assertIn('eventsub', health)
+        logs = await (await self.client.get('/control/api/logs?level=error', headers=self.headers)).json()
+        self.assertEqual(len(logs['entries']), 1)
+        self.assertNotIn('hunter2hunter2', logs['entries'][0]['message'])
+        self.assertEqual((await self.client.get('/control/assets/panels.js', headers=self.headers)).status, 200)
+
+
+class ControlLogsTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.dir = Path(tempfile.mkdtemp())
+        (self.dir / 'bot_20260101_000000.log').write_text(
+            '2026-01-01 10:00:00,100 INFO started\n'
+            '2026-01-01 10:00:01,100 WARNING Fetch failed after 3 tries\n'
+            '2026-01-01 10:00:02,100 WARNING Fetch failed after 5 tries\n'
+            '2026-01-01 10:00:03,100 ERROR boom token=abcdef1234567890\nTraceback line\n', encoding='utf-8')
+
+    def test_filter_mask_and_tracebacks(self):
+        from bot import control_logs
+        data = control_logs.read_logs(self.dir, 'error')
+        self.assertEqual(len(data['entries']), 1)
+        self.assertIn('Traceback line', data['entries'][0]['message'])
+        self.assertNotIn('abcdef1234567890', data['entries'][0]['message'])
+        self.assertEqual(len(control_logs.read_logs(self.dir, 'all', 'fetch')['entries']), 2)
+
+    def test_problem_grouping(self):
+        from bot import control_logs
+        summary = control_logs.summarise_problems(self.dir)
+        self.assertEqual((summary['errors'], summary['warnings']), (1, 2))
+        self.assertEqual(summary['groups'][0]['count'], 2)
+
+    def test_missing_directory(self):
+        from bot import control_logs
+        self.assertIsNone(control_logs.read_logs(self.dir / 'nope')['file'])
+
+
 class LifecycleTests(unittest.IsolatedAsyncioTestCase):
     async def test_specific_disabled_diagnostics_from_real_startup_branch(self):
         tree = ast.parse((ROOT / 'bot/main.py').read_text(encoding='utf-8'))

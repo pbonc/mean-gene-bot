@@ -585,6 +585,13 @@ class RaffleCog(commands.Cog):
         self.state = SimpleRaffleState()
         self._raffle_closing_task = None
 
+    def web_snapshot(self):
+        """Read-only raffle status for the Control Center."""
+        s = self.state
+        return {"open": bool(s.is_open), "entries_per_chat": s.entries_per_chat, "entry_limit": s.entry_limit,
+                "picks": len(s.picks), "players": len(set(s.picks.values())),
+                "winner": s.winner, "prize": s.giveaway_amount}
+
     async def send_to_discord(self, message):
         """Send message to Discord if Discord client is available."""
         if hasattr(self.bot, 'discord_client') and self.bot.discord_client:

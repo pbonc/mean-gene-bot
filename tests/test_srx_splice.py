@@ -263,6 +263,30 @@ class SpliceIntegrationTests(unittest.IsolatedAsyncioTestCase):
             await self.command(arg)
         self.assertEqual({}, self.manager.splice.pool)
 
+    async def test_web_snapshot_and_controls(self):
+        m = self.manager
+        m.is_playing = m.is_paused = False
+        m.current_queue = [entry(1, "A"), entry(2, "B"), entry(3, "C")]
+        self.cog.playlist_running = False
+        snap = self.cog.web_snapshot()
+        self.assertEqual([q["requester"] for q in snap["queue"]], ["A", "B", "C"])
+        self.assertEqual(snap["splice"]["pool"], [])
+        ok, _ = await self.cog.web_control("top", number=3, index=2)
+        self.assertTrue(ok)
+        self.assertEqual([q[0]["number"] for q in m.current_queue], [3, 1, 2])
+        ok, message = await self.cog.web_control("remove", number=99, index=0)
+        self.assertFalse(ok)
+        self.assertEqual(len(m.current_queue), 3)
+        self.assertTrue((await self.cog.web_control("remove", number=1, index=1))[0])
+        self.assertTrue((await self.cog.web_control("splice_add", number=33))[0])
+        self.assertFalse((await self.cog.web_control("splice_add", number=33))[0])
+        self.assertFalse((await self.cog.web_control("splice_add", number=9999))[0])
+        self.assertTrue((await self.cog.web_control("splice_on"))[0])
+        self.assertTrue(m.splice.enabled)
+        self.assertTrue((await self.cog.web_control("splice_remove", number=33))[0])
+        self.assertFalse((await self.cog.web_control("bogus"))[0])
+        await asyncio.sleep(0)
+
     async def test_non_mod_cannot_manage_splice_broadcaster_can(self):
         self.ctx.author.is_mod = False
         for arg in ("33", "on", "clear", "remove 33", "off"):
