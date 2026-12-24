@@ -3,6 +3,7 @@
 Hermes is reached through an OpenAI-compatible chat completions endpoint.
 The command is disabled unless HERMES_BASE_URL is set.
 """
+import asyncio
 import logging
 import os
 import re
@@ -13,8 +14,8 @@ from twitchio.ext import commands
 
 MAX_QUESTION_CHARS = 200
 MAX_REPLY_CHARS = 400
-DEFAULT_TIMEOUT = 20.0
-DEFAULT_COOLDOWN = 20.0
+DEFAULT_TIMEOUT = 60.0
+DEFAULT_COOLDOWN = 8.0
 
 SYSTEM_PROMPT = (
     "You answer short questions for a Twitch chat. Only answer questions about sports "
@@ -100,17 +101,25 @@ class AskCog(commands.Cog):
             return
         now = time.monotonic()
         cooldown = _float_env("HERMES_COOLDOWN", DEFAULT_COOLDOWN)
-        if self._busy or now - self._last_used < cooldown:
+        if self._busy:
+            await ctx.send("Still working on the last question, one moment.")
+            return
+        remaining = cooldown - (now - self._last_used)
+        if remaining > 0:
+            await ctx.send(f"!ask is cooling down, try again in {int(remaining) + 1}s.")
             return
         self._busy = True
-        self._last_used = now
         try:
             raw = await self.query_hermes(question)
+        except asyncio.TimeoutError:
+            self.logger.warning("Hermes request timed out after %ss", _float_env("HERMES_TIMEOUT", DEFAULT_TIMEOUT))
+            raw = None
         except Exception as exc:
-            self.logger.warning("Hermes request failed: %s", exc)
+            self.logger.warning("Hermes request failed: %s: %s", type(exc).__name__, exc)
             raw = None
         finally:
             self._busy = False
+            self._last_used = time.monotonic()
         reply = clean_reply(raw or "")
         if not reply:
             await ctx.send("Can't reach my brain right now.")
