@@ -62,6 +62,15 @@ class RaffleOwnershipTests(unittest.TestCase):
         self.assertEqual(["ignored"], writer.get_ignored_users())
         self.assertEqual(before, self.path.read_bytes())
 
+    def test_clear_giveaway_jail_releases_user_and_persists(self):
+        writer = RaffleWriter(self.path)
+        self.assertTrue(writer.is_in_giveaway_jail("BOB"))
+        self.assertEqual("bob", writer.clear_giveaway_jail())
+        self.assertFalse(writer.is_in_giveaway_jail("bob"))
+        self.assertIsNone(writer.clear_giveaway_jail())
+        self.assertEqual("", self.read()["giveaway_jail_user"])
+        self.assertEqual("", RaffleWriter(self.path).giveaway_jail_user)
+
     def test_legacy_read_order_case_and_refresh_are_preserved(self):
         data = dict(UNION_STATE, picks={"100": "alice", "002": "alice"})
         self.path.write_text(json.dumps(data), encoding="utf-8")
