@@ -359,6 +359,15 @@ class SimpleRaffleState:
         jail_user = (self.giveaway_jail_user or "").strip().lower()
         return bool(jail_user) and user.lower() == jail_user
 
+    def clear_giveaway_jail(self):
+        """Release the jailed user. Returns the released username, or None."""
+        jailed = (self.giveaway_jail_user or "").strip().lower()
+        if not jailed:
+            return None
+        self.giveaway_jail_user = ""
+        self.save()
+        return jailed
+
     def get_giveaway_jail_message(self, user):
         jailed_user = (self.giveaway_jail_user or user or "").strip().lower()
         return f"@{jailed_user} is in giveaway jail and cannot enter again until there is a new winner."
@@ -677,6 +686,22 @@ class RaffleCog(commands.Cog):
             self.state.close_raffle()
             message = "Raffle is now closed."
             await ctx.send(message)
+            return
+
+        if cmd == "unjail":
+            if not ctx.author.is_mod:
+                await ctx.send("Only mods can release someone from giveaway jail.")
+                return
+            requested = args[1].lstrip("@").lower() if len(args) > 1 else None
+            jailed = (self.state.giveaway_jail_user or "").strip().lower()
+            if requested and jailed and requested != jailed:
+                await ctx.send(f"@{requested} is not in giveaway jail.")
+                return
+            released = self.state.clear_giveaway_jail()
+            if released:
+                await ctx.send(f"@{released} has been released from giveaway jail.")
+            else:
+                await ctx.send("Nobody is in giveaway jail.")
             return
 
         if cmd == "clear":
