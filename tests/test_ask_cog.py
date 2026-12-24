@@ -49,10 +49,13 @@ class AskTests(unittest.TestCase):
     def test_failure_message(self):
         self.assertEqual(["Can't reach my brain right now."], self.run_ask("q", reply=RuntimeError("x")))
 
-    def test_cooldown_blocks_second_call(self):
+    def test_cooldown_replies_instead_of_silence(self):
         with patch.dict("os.environ", {"HERMES_COOLDOWN": "60"}):
             self.assertEqual(["ok"], self.run_ask("q"))
-            self.assertEqual([], self.run_ask("q"))
+            self.assertIn("cooling down", self.run_ask("q")[0])
+
+    def test_timeout_message(self):
+        self.assertEqual(["Can't reach my brain right now."], self.run_ask("q", reply=asyncio.TimeoutError()))
 
     def test_long_question_rejected(self):
         self.assertIn("under", self.run_ask("x" * 300)[0])
