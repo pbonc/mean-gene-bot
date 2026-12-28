@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import random
 from datetime import datetime
@@ -7,6 +8,32 @@ from twitchio.ext.commands import Cog
 
 # Update the path to store quotes in a data/ folder at the repo root
 QUOTES_FILE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "data", "quotes.json"))
+
+# Handles Derpdawg has quoted under; `!quote derp` searches all of them.
+DERP_HANDLES = frozenset({
+    "derpdawg82", "derpdawg603", "derpdawg813", "derpdawg27point7778",
+    "derpdawg279e", "derpdawgtb", "derpdawgtv", "derpdawgtbrays",
+    "derpdawgpitpirates", "thederpdawg", "thedeurpdawg", "serderpdawg",
+    "therealderpdawg",
+})
+
+_HANDLE_RE = re.compile(r"@([A-Za-z0-9_]+)")
+
+
+def quote_handle(quote):
+    """Lowercased handle a quote is attributed to.
+
+    Some imported rows have quote text leaked into the user field, so the last @handle wins.
+    """
+    raw = str(quote.get("user", "")).strip()
+    found = _HANDLE_RE.findall(raw)
+    return (found[-1] if found else raw.lstrip("@")).lower()
+
+
+def resolve_quote_handles(name):
+    """Handles to search for `!quote <name>`; exact spelling, case-insensitive."""
+    name = name.strip().lstrip("@").lower()
+    return DERP_HANDLES if name == "derp" else {name}
 
 class QuoteCommand(Cog):
     def __init__(self, bot):
@@ -77,6 +104,18 @@ class QuoteCommand(Cog):
             if not quote:
                 await ctx.send(f"❌ Quote #{quote_id} not found.")
                 return
+        elif len(parts) > 1 and parts[1].strip():
+            # !quote @user (random quote from that exact handle)
+            handles = resolve_quote_handles(parts[1])
+            matches = {
+                qid: q for qid, q in self.quotes.items()
+                if q.get("text") != "MISSING QUOTE" and quote_handle(q) in handles
+            }
+            if not matches:
+                await ctx.send("User not found")
+                return
+            quote_id = random.choice(list(matches.keys()))
+            quote = matches[quote_id]
         else:
             # !quote (random existing quote)
             if not self.quotes:
