@@ -166,6 +166,12 @@ async def get_ticker_messages():
             except Exception as e:
                 print(f"Error getting WoTWoM ticker messages: {e}")
 
+            try:
+                from bot.wot_pc import get_wot_pc_ticker_messages
+                messages.extend(await get_wot_pc_ticker_messages())
+            except Exception as e:
+                print(f"Error getting WoT PC ticker messages: {e}")
+
             # Add sports scores (only when building new ticker)
             try:
                 sports_messages = await sports_manager.get_sports_messages()

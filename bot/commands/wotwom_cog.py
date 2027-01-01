@@ -23,6 +23,7 @@ from bot.wot_stats import (
     fetch_player_tank_chat_stats,
     fetch_tank_chat_stats,
 )
+from bot.wot_pc import fetch_pc_stats, fetch_pc_tank_stats
 from bot.wot_operations import operation_stats
 from bot.wot_sold import (
     acknowledge_sold_announcement,
@@ -182,6 +183,33 @@ class WotWomCog(commands.Cog):
         except Exception:
             logging.exception("[WOTWOM] !tankstats failed")
             await ctx.send("World of Tanks statistics are temporarily unavailable.")
+
+    @commands.command(name="pcstats", aliases=["pctankstats"])
+    async def pcstats_command(self, ctx):
+        """PC World of Tanks: !pcstats [records|trees] | !pcstats <tank> | !pcstats <player> | <tank>"""
+        payload = (ctx.message.content or "").split(None, 1)
+        payload = payload[1].strip() if len(payload) > 1 else ""
+        now = time.monotonic()
+        if now - getattr(self, "last_pc_lookup_at", 0.0) < 3:
+            await ctx.send("PC lookup is cooling down; try again in a moment.")
+            return
+        self.last_pc_lookup_at = now
+        try:
+            player = None
+            lookup = payload
+            if "|" in payload:
+                player, lookup = (p.strip() for p in payload.split("|", 1))
+                player = player or None
+            if lookup.casefold() in {"", "summary", "records", "trees"}:
+                stats = await fetch_pc_stats(player)
+                await ctx.send(stats[lookup.casefold() or "summary"][:480])
+            else:
+                await ctx.send((await fetch_pc_tank_stats(lookup, player))[:480])
+        except (TankLookupError, WotApiError) as exc:
+            await ctx.send(str(exc)[:480])
+        except Exception:
+            logging.exception("[WOTPC] !pcstats failed")
+            await ctx.send("PC World of Tanks statistics are temporarily unavailable.")
 
     @commands.command(name="opstats")
     async def opstats_command(self, ctx):
